@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use crate::gamepad_profile::{GamepadProfile, GamepadProfiles};
+use crate::viewport::Viewport;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Key {
@@ -327,6 +328,11 @@ pub struct Input {
     gamepads: HashMap<GamepadId, GamepadState>,
     gamepad_connection_events: Vec<GamepadConnectionEvent>,
     gamepad_profiles: RefCell<GamepadProfiles>,
+    // Surface-space provenance used to remap pointer/touch coordinates when
+    // the presentation geometry changes. Deliberately excluded from the
+    // public snapshot equality: it is derived from the same physical events.
+    mouse_surface_position: Option<(f64, f64)>,
+    touch_surface_positions: Vec<Option<(f64, f64)>>,
 }
 
 impl PartialEq for Input {
@@ -496,16 +502,78 @@ impl Input {
         self.mouse_buttons[mouse_button_index(button)].set_released();
     }
 
+    #[cfg(test)]
     pub(crate) fn set_mouse_position(&mut self, position: Option<(i32, i32)>) {
         self.mouse_position = position;
+    }
+
+    pub(crate) fn set_mouse_surface_position(
+        &mut self,
+        position: Option<(f64, f64)>,
+        viewport: Viewport,
+    ) {
+        self.mouse_surface_position = position;
+        self.mouse_position = position.and_then(|(x, y)| viewport.map_surface_position(x, y));
+    }
+
+    pub(crate) fn clear_mouse_position(&mut self) {
+        self.mouse_position = None;
+        self.mouse_surface_position = None;
+    }
+
+    /// Recomputes pointer and touch positions from their surface-space
+    /// provenance using the geometry that is now actually presented.
+    pub(crate) fn remap_positions_to(&mut self, viewport: Viewport) {
+        if let Some((x, y)) = self.mouse_surface_position {
+            self.mouse_position = viewport.map_surface_position(x, y);
+        }
+
+        for (touch, surface_position) in self
+            .touches
+            .iter_mut()
+            .zip(self.touch_surface_positions.iter().copied())
+        {
+            touch.position =
+                surface_position.and_then(|(x, y)| viewport.map_surface_position(x, y));
+        }
+    }
+
+    /// Returns a snapshot whose pointer/touch positions are remapped by
+    /// `map`, preserving touch ids, phases and order. All other input state
+    /// (keyboard, gamepad, buttons, wheel, text) is shared unchanged.
+    pub(crate) fn map_positions(&self, map: impl Fn((i32, i32)) -> Option<(i32, i32)>) -> Self {
+        let mut mapped = self.clone();
+        mapped.mouse_position = self.mouse_position.and_then(&map);
+        mapped.mouse_surface_position = None;
+        mapped.touches = self
+            .touches
+            .iter()
+            .map(|touch| Touch {
+                id: touch.id,
+                phase: touch.phase,
+                position: touch.position.and_then(&map),
+            })
+            .collect();
+        mapped.touch_surface_positions = vec![None; mapped.touches.len()];
+        mapped
     }
 
     pub(crate) fn add_mouse_wheel_steps(&mut self, steps: i32) {
         self.mouse_wheel_steps = self.mouse_wheel_steps.saturating_add(steps);
     }
 
+    #[cfg(test)]
     pub(crate) fn push_touch(&mut self, touch: Touch) {
+        self.push_touch_with_surface_position(touch, None);
+    }
+
+    pub(crate) fn push_touch_with_surface_position(
+        &mut self,
+        touch: Touch,
+        surface_position: Option<(f64, f64)>,
+    ) {
         self.touches.push(touch);
+        self.touch_surface_positions.push(surface_position);
     }
 
     pub(crate) fn connect_gamepad(&mut self, id: GamepadId, name: impl Into<String>) {
@@ -567,8 +635,10 @@ impl Input {
         self.keys = [ButtonState::default(); KEY_COUNT];
         self.mouse_buttons = [ButtonState::default(); MOUSE_BUTTON_COUNT];
         self.mouse_position = None;
+        self.mouse_surface_position = None;
         self.mouse_wheel_steps = 0;
         self.touches.clear();
+        self.touch_surface_positions.clear();
     }
 
     pub(crate) fn advance_frame(&mut self) {
@@ -586,6 +656,7 @@ impl Input {
         }
         self.mouse_wheel_steps = 0;
         self.touches.clear();
+        self.touch_surface_positions.clear();
         self.gamepad_connection_events.clear();
     }
 }
@@ -604,6 +675,8 @@ impl Default for Input {
             gamepads: HashMap::new(),
             gamepad_connection_events: Vec::new(),
             gamepad_profiles: RefCell::new(GamepadProfiles::default()),
+            mouse_surface_position: None,
+            touch_surface_positions: Vec::new(),
         }
     }
 }
@@ -699,6 +772,7 @@ mod tests {
         TouchPhase,
     };
     use crate::GamepadProfile;
+    use crate::viewport::{Size, Viewport};
 
     #[test]
     fn key_transitions_pressed_held_released() {
@@ -843,6 +917,167 @@ mod tests {
 
         input.advance_frame();
         assert!(input.touches().is_empty());
+    }
+
+    #[test]
+    fn remapping_recomputes_pointer_and_touch_from_surface_provenance() {
+        let framebuffer = Size {
+            width: 10,
+            height: 10,
+        };
+        let first = Viewport::new(
+            Size {
+                width: 100,
+                height: 100,
+            },
+            framebuffer,
+        );
+        let second = Viewport::new(
+            Size {
+                width: 200,
+                height: 200,
+            },
+            framebuffer,
+        );
+
+        let mut input = Input::default();
+        input.set_mouse_surface_position(Some((50.0, 50.0)), first);
+        input.push_touch_with_surface_position(
+            Touch {
+                id: 1,
+                phase: TouchPhase::Started,
+                position: Some((5, 5)),
+            },
+            Some((50.0, 50.0)),
+        );
+        input.push_touch_with_surface_position(
+            Touch {
+                id: 2,
+                phase: TouchPhase::Ended,
+                position: None,
+            },
+            Some((150.0, 50.0)),
+        );
+
+        assert_eq!(input.mouse_position(), Some((5, 5)));
+        assert_eq!(input.touches()[0].position, Some((5, 5)));
+        assert_eq!(input.touches()[1].position, None);
+
+        input.remap_positions_to(second);
+
+        assert_eq!(input.mouse_position(), Some((2, 2)));
+        assert_eq!(input.touches()[0].id, 1);
+        assert_eq!(input.touches()[0].phase, TouchPhase::Started);
+        assert_eq!(input.touches()[0].position, Some((2, 2)));
+        assert_eq!(input.touches()[1].id, 2);
+        assert_eq!(input.touches()[1].phase, TouchPhase::Ended);
+        assert_eq!(input.touches()[1].position, Some((7, 2)));
+    }
+
+    #[test]
+    fn focus_loss_and_cursor_leave_clear_surface_provenance() {
+        let viewport = Viewport::new(
+            Size {
+                width: 100,
+                height: 100,
+            },
+            Size {
+                width: 10,
+                height: 10,
+            },
+        );
+
+        let mut input = Input::default();
+        input.set_mouse_surface_position(Some((50.0, 50.0)), viewport);
+        input.push_touch_with_surface_position(
+            Touch {
+                id: 1,
+                phase: TouchPhase::Started,
+                position: Some((5, 5)),
+            },
+            Some((50.0, 50.0)),
+        );
+
+        input.set_window_focused(false);
+        input.remap_positions_to(viewport);
+
+        assert_eq!(input.mouse_position(), None);
+        assert!(input.touches().is_empty());
+
+        input.set_mouse_surface_position(Some((50.0, 50.0)), viewport);
+        input.clear_mouse_position();
+        input.remap_positions_to(viewport);
+        assert_eq!(input.mouse_position(), None);
+    }
+
+    #[test]
+    fn frame_advance_clears_touch_provenance_with_the_touches() {
+        let viewport = Viewport::new(
+            Size {
+                width: 100,
+                height: 100,
+            },
+            Size {
+                width: 10,
+                height: 10,
+            },
+        );
+        let mut input = Input::default();
+        input.push_touch_with_surface_position(
+            Touch {
+                id: 3,
+                phase: TouchPhase::Ended,
+                position: Some((5, 5)),
+            },
+            Some((50.0, 50.0)),
+        );
+
+        input.advance_frame();
+        input.remap_positions_to(viewport);
+
+        assert!(input.touches().is_empty());
+    }
+
+    #[test]
+    fn mapped_snapshot_preserves_identity_and_shared_input_state() {
+        let mut input = Input::default();
+        input.press_key(Key::A);
+        input.press_mouse_button(MouseButton::Left);
+        input.add_mouse_wheel_steps(2);
+        input.set_mouse_position(Some((10, 10)));
+        input.push_touch(Touch {
+            id: 7,
+            phase: TouchPhase::Moved,
+            position: Some((10, 10)),
+        });
+
+        let mapped = input.map_positions(|(x, y)| Some((x / 2, y / 2)));
+
+        assert_eq!(mapped.mouse_position(), Some((5, 5)));
+        assert_eq!(mapped.touches()[0].id, 7);
+        assert_eq!(mapped.touches()[0].phase, TouchPhase::Moved);
+        assert_eq!(mapped.touches()[0].position, Some((5, 5)));
+        assert!(mapped.key(Key::A).pressed());
+        assert!(mapped.mouse_button(MouseButton::Left).pressed());
+        assert_eq!(mapped.mouse_wheel_steps(), 2);
+        assert_eq!(input.mouse_position(), Some((10, 10)));
+    }
+
+    #[test]
+    fn mapping_to_no_position_keeps_touch_identity_and_phase() {
+        let mut input = Input::default();
+        input.push_touch(Touch {
+            id: 9,
+            phase: TouchPhase::Cancelled,
+            position: Some((10, 10)),
+        });
+
+        let mapped = input.map_positions(|_| None);
+
+        assert_eq!(mapped.touches().len(), 1);
+        assert_eq!(mapped.touches()[0].id, 9);
+        assert_eq!(mapped.touches()[0].phase, TouchPhase::Cancelled);
+        assert_eq!(mapped.touches()[0].position, None);
     }
 
     #[test]

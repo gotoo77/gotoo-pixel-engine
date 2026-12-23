@@ -1,3 +1,5 @@
+use crate::presentation_geometry::PresentationGeometry;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Size {
     pub width: u32,
@@ -132,87 +134,27 @@ pub struct Viewport {
 
 impl Viewport {
     pub fn new(surface_size: Size, framebuffer_size: Size) -> Self {
-        if surface_size.width == 0
-            || surface_size.height == 0
-            || framebuffer_size.width == 0
-            || framebuffer_size.height == 0
-        {
-            return Self {
-                surface_size,
-                framebuffer_size,
-                rect: Rect {
-                    x: 0,
-                    y: 0,
-                    width: 0,
-                    height: 0,
-                },
-                scale: 0.0,
-            };
-        }
-
-        let raw_scale = (f64::from(surface_size.width) / f64::from(framebuffer_size.width))
-            .min(f64::from(surface_size.height) / f64::from(framebuffer_size.height));
-        let scale = pixel_art_scale(raw_scale);
-        let width = (f64::from(framebuffer_size.width) * scale).round() as u32;
-        let height = (f64::from(framebuffer_size.height) * scale).round() as u32;
-        let x = ((i64::from(surface_size.width) - i64::from(width)) / 2) as i32;
-        let y = ((i64::from(surface_size.height) - i64::from(height)) / 2) as i32;
+        let geometry = PresentationGeometry::fit_nearest(
+            framebuffer_size,
+            Rect {
+                x: 0,
+                y: 0,
+                width: surface_size.width,
+                height: surface_size.height,
+            },
+        );
 
         Self {
             surface_size,
             framebuffer_size,
-            rect: Rect {
-                x,
-                y,
-                width,
-                height,
-            },
-            scale,
+            rect: geometry.dest(),
+            scale: geometry.scale(),
         }
     }
 
     pub fn map_surface_position(self, x: f64, y: f64) -> Option<(i32, i32)> {
-        if self.rect.width == 0 || self.rect.height == 0 {
-            return None;
-        }
-
-        let min_x = f64::from(self.rect.x);
-        let min_y = f64::from(self.rect.y);
-        let max_x = min_x + f64::from(self.rect.width);
-        let max_y = min_y + f64::from(self.rect.height);
-
-        if x < min_x || y < min_y || x >= max_x || y >= max_y {
-            return None;
-        }
-
-        let framebuffer_x = ((x - min_x) * f64::from(self.framebuffer_size.width)
-            / f64::from(self.rect.width))
-        .floor();
-        let framebuffer_y = ((y - min_y) * f64::from(self.framebuffer_size.height)
-            / f64::from(self.rect.height))
-        .floor();
-
-        if framebuffer_x < 0.0
-            || framebuffer_y < 0.0
-            || framebuffer_x >= f64::from(self.framebuffer_size.width)
-            || framebuffer_y >= f64::from(self.framebuffer_size.height)
-        {
-            return None;
-        }
-
-        Some((framebuffer_x as i32, framebuffer_y as i32))
+        PresentationGeometry::map_surface_point(self.framebuffer_size, self.rect, x, y)
     }
-}
-
-fn pixel_art_scale(raw_scale: f64) -> f64 {
-    if raw_scale >= 1.0 {
-        let integer_scale = raw_scale.floor();
-        if (raw_scale - integer_scale).abs() < f64::EPSILON {
-            return integer_scale;
-        }
-    }
-
-    raw_scale
 }
 
 #[cfg(test)]
@@ -484,6 +426,22 @@ mod tests {
         assert_eq!(viewport.map_surface_position(1080.0, 20.0), None);
         assert_eq!(viewport.map_surface_position(600.0, -0.001), None);
         assert_eq!(viewport.map_surface_position(600.0, 408.0), None);
+    }
+
+    #[test]
+    fn non_finite_surface_positions_are_rejected() {
+        let viewport = Viewport::new(
+            Size {
+                width: 960,
+                height: 408,
+            },
+            FRAMEBUFFER,
+        );
+
+        assert_eq!(viewport.map_surface_position(f64::NAN, 0.0), None);
+        assert_eq!(viewport.map_surface_position(0.0, f64::NAN), None);
+        assert_eq!(viewport.map_surface_position(f64::INFINITY, 0.0), None);
+        assert_eq!(viewport.map_surface_position(0.0, f64::NEG_INFINITY), None);
     }
 
     #[test]
