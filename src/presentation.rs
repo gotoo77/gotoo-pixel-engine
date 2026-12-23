@@ -1,3 +1,4 @@
+use crate::presentation_geometry::PresentationGeometry;
 use crate::{Framebuffer, Pixel, Rect, Size};
 
 /// Result of presenting one low-resolution framebuffer into a high-resolution host.
@@ -52,26 +53,7 @@ impl PixelFitPresentation {
     /// Maps a host-space point into source framebuffer coordinates using the same
     /// nearest-neighbour ratio used by [`present_pixel_surface_fit`].
     pub fn map_point(self, point: (i32, i32)) -> Option<(i32, i32)> {
-        if self.rect.width == 0 || self.rect.height == 0 {
-            return None;
-        }
-        let local_x = point.0.checked_sub(self.rect.x)?;
-        let local_y = point.1.checked_sub(self.rect.y)?;
-        if local_x < 0
-            || local_y < 0
-            || u32::try_from(local_x).ok()? >= self.rect.width
-            || u32::try_from(local_y).ok()? >= self.rect.height
-        {
-            return None;
-        }
-
-        let source_x = u64::from(u32::try_from(local_x).ok()?)
-            .checked_mul(u64::from(self.source_size.width))?
-            / u64::from(self.rect.width);
-        let source_y = u64::from(u32::try_from(local_y).ok()?)
-            .checked_mul(u64::from(self.source_size.height))?
-            / u64::from(self.rect.height);
-        Some((i32::try_from(source_x).ok()?, i32::try_from(source_y).ok()?))
+        PresentationGeometry::map_pixel_point_in(self.source_size, self.rect, point)
     }
 }
 
@@ -86,30 +68,30 @@ pub fn present_pixel_surface(
     source: &Framebuffer,
     bounds: Rect,
 ) -> Option<PixelPresentation> {
-    if source.width() == 0 || source.height() == 0 || bounds.width == 0 || bounds.height == 0 {
+    let geometry = PresentationGeometry::integer(
+        Size {
+            width: source.width(),
+            height: source.height(),
+        },
+        bounds,
+    );
+    present_pixel_surface_with(host, source, geometry)
+}
+
+pub(crate) fn present_pixel_surface_with(
+    host: &mut Framebuffer,
+    source: &Framebuffer,
+    geometry: PresentationGeometry,
+) -> Option<PixelPresentation> {
+    if !geometry.is_presented() {
         return None;
     }
 
-    let scale_x = bounds.width / source.width();
-    let scale_y = bounds.height / source.height();
-    let scale = scale_x.min(scale_y);
-    if scale == 0 {
-        return None;
-    }
-
-    let width = source.width().checked_mul(scale)?;
-    let height = source.height().checked_mul(scale)?;
-    let x = bounds
-        .x
-        .checked_add(i32::try_from((bounds.width - width) / 2).ok()?)?;
-    let y = bounds
-        .y
-        .checked_add(i32::try_from((bounds.height - height) / 2).ok()?)?;
-    let rect = Rect {
-        x,
-        y,
-        width,
-        height,
+    let rect = geometry.dest();
+    let scale = geometry.integer_scale()?;
+    let source_size = Size {
+        width: source.width(),
+        height: source.height(),
     };
 
     let bytes = source.as_rgba8();
@@ -120,18 +102,19 @@ pub fn present_pixel_surface(
                 * 4;
             let rgba = bytes.get(index..index + 4)?;
             let pixel = Pixel::rgba(rgba[0], rgba[1], rgba[2], rgba[3]);
-            let destination_x = x.checked_add(i32::try_from(source_x.checked_mul(scale)?).ok()?)?;
-            let destination_y = y.checked_add(i32::try_from(source_y.checked_mul(scale)?).ok()?)?;
+            let destination_x = rect
+                .x
+                .checked_add(i32::try_from(source_x.checked_mul(scale)?).ok()?)?;
+            let destination_y = rect
+                .y
+                .checked_add(i32::try_from(source_y.checked_mul(scale)?).ok()?)?;
             host.fill_rect(destination_x, destination_y, scale, scale, pixel);
         }
     }
 
     Some(PixelPresentation {
         rect,
-        source_size: Size {
-            width: source.width(),
-            height: source.height(),
-        },
+        source_size,
         scale,
     })
 }
@@ -148,51 +131,48 @@ pub fn present_pixel_surface_fit(
     source: &Framebuffer,
     bounds: Rect,
 ) -> Option<PixelFitPresentation> {
-    if source.width() == 0 || source.height() == 0 || bounds.width == 0 || bounds.height == 0 {
+    let geometry = PresentationGeometry::fit_floor(
+        Size {
+            width: source.width(),
+            height: source.height(),
+        },
+        bounds,
+    );
+    present_pixel_surface_fit_with(host, source, geometry)
+}
+
+pub(crate) fn present_pixel_surface_fit_with(
+    host: &mut Framebuffer,
+    source: &Framebuffer,
+    geometry: PresentationGeometry,
+) -> Option<PixelFitPresentation> {
+    if !geometry.is_presented() {
+        return None;
+    }
+
+    let rect = geometry.dest();
+    if rect.width == 0 || rect.height == 0 {
         return None;
     }
 
     let source_width = u64::from(source.width());
     let source_height = u64::from(source.height());
-    let bounds_width = u64::from(bounds.width);
-    let bounds_height = u64::from(bounds.height);
-
-    let (width, height) =
-        if bounds_width.checked_mul(source_height)? <= bounds_height.checked_mul(source_width)? {
-            let height = source_height.checked_mul(bounds_width)? / source_width;
-            (bounds_width, height.max(1))
-        } else {
-            let width = source_width.checked_mul(bounds_height)? / source_height;
-            (width.max(1), bounds_height)
-        };
-    let width = u32::try_from(width).ok()?;
-    let height = u32::try_from(height).ok()?;
-    let x = bounds
-        .x
-        .checked_add(i32::try_from((bounds.width - width) / 2).ok()?)?;
-    let y = bounds
-        .y
-        .checked_add(i32::try_from((bounds.height - height) / 2).ok()?)?;
-    let rect = Rect {
-        x,
-        y,
-        width,
-        height,
-    };
 
     let bytes = source.as_rgba8();
-    for destination_y in 0..height {
-        let source_y = u64::from(destination_y).checked_mul(source_height)? / u64::from(height);
-        for destination_x in 0..width {
-            let source_x = u64::from(destination_x).checked_mul(source_width)? / u64::from(width);
+    for destination_y in 0..rect.height {
+        let source_y =
+            u64::from(destination_y).checked_mul(source_height)? / u64::from(rect.height);
+        for destination_x in 0..rect.width {
+            let source_x =
+                u64::from(destination_x).checked_mul(source_width)? / u64::from(rect.width);
             let index = (usize::try_from(source_y).ok()? * usize::try_from(source.width()).ok()?
                 + usize::try_from(source_x).ok()?)
                 * 4;
             let rgba = bytes.get(index..index + 4)?;
             let pixel = Pixel::rgba(rgba[0], rgba[1], rgba[2], rgba[3]);
             host.draw(
-                x.checked_add(i32::try_from(destination_x).ok()?)?,
-                y.checked_add(i32::try_from(destination_y).ok()?)?,
+                rect.x.checked_add(i32::try_from(destination_x).ok()?)?,
+                rect.y.checked_add(i32::try_from(destination_y).ok()?)?,
                 pixel,
             );
         }
@@ -307,5 +287,148 @@ mod tests {
         assert_eq!(presentation.rect.height, 960);
         assert_eq!(presentation.rect.x, 370);
         assert_eq!(presentation.rect.y, 0);
+    }
+
+    fn probe_points(rect: Rect) -> Vec<(i32, i32)> {
+        let right = rect.x.saturating_add(rect.width as i32);
+        let bottom = rect.y.saturating_add(rect.height as i32);
+        vec![
+            (rect.x, rect.y),
+            (rect.x.saturating_sub(1), rect.y),
+            (rect.x, rect.y.saturating_sub(1)),
+            (right.saturating_sub(1), bottom.saturating_sub(1)),
+            (right, rect.y),
+            (rect.x, bottom),
+            (right, bottom),
+            (i32::MIN, i32::MIN),
+            (i32::MAX, i32::MAX),
+        ]
+    }
+
+    #[test]
+    fn resolved_pixel_presentation_mapping_matches_shared_geometry() {
+        let sources = [(1, 1), (3, 5), (16, 9), (320, 180)];
+        let bounds = [
+            Rect {
+                x: 0,
+                y: 0,
+                width: 100,
+                height: 100,
+            },
+            Rect {
+                x: 7,
+                y: 11,
+                width: 320,
+                height: 200,
+            },
+            Rect {
+                x: 5,
+                y: 5,
+                width: 1000,
+                height: 700,
+            },
+            Rect {
+                x: 0,
+                y: 0,
+                width: 50,
+                height: 100,
+            },
+        ];
+
+        for (source_width, source_height) in sources {
+            let source = Framebuffer::new(source_width, source_height);
+            for bounds in bounds {
+                let mut host = Framebuffer::new(bounds.width.max(1), bounds.height.max(1));
+                if let Some(presentation) = present_pixel_surface(&mut host, &source, bounds) {
+                    for point in probe_points(presentation.rect) {
+                        assert_eq!(
+                            presentation.map_point(point),
+                            crate::presentation_geometry::PresentationGeometry::map_pixel_point_in(
+                                presentation.source_size,
+                                presentation.rect,
+                                point
+                            )
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn resolved_pixel_fit_mapping_matches_shared_geometry() {
+        let sources = [(1, 1), (3, 5), (16, 9), (320, 180)];
+        let bounds = [
+            Rect {
+                x: 0,
+                y: 0,
+                width: 95,
+                height: 95,
+            },
+            Rect {
+                x: 7,
+                y: 11,
+                width: 320,
+                height: 200,
+            },
+            Rect {
+                x: 5,
+                y: 5,
+                width: 1000,
+                height: 700,
+            },
+            Rect {
+                x: 0,
+                y: 0,
+                width: 50,
+                height: 100,
+            },
+        ];
+
+        for (source_width, source_height) in sources {
+            let source = Framebuffer::new(source_width, source_height);
+            for bounds in bounds {
+                let mut host = Framebuffer::new(bounds.width.max(1), bounds.height.max(1));
+                if let Some(presentation) = present_pixel_surface_fit(&mut host, &source, bounds) {
+                    for point in probe_points(presentation.rect) {
+                        assert_eq!(
+                            presentation.map_point(point),
+                            crate::presentation_geometry::PresentationGeometry::map_pixel_point_in(
+                                presentation.source_size,
+                                presentation.rect,
+                                point
+                            )
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn pixel_presentation_keeps_legacy_scale_mapping_for_inconsistent_values() {
+        let presentation = PixelPresentation {
+            rect: Rect {
+                x: 0,
+                y: 0,
+                width: 10,
+                height: 10,
+            },
+            source_size: Size {
+                width: 3,
+                height: 3,
+            },
+            scale: 2,
+        };
+
+        assert_eq!(presentation.map_point((9, 9)), Some((4, 4)));
+        assert_eq!(
+            crate::presentation_geometry::PresentationGeometry::map_pixel_point_in(
+                presentation.source_size,
+                presentation.rect,
+                (9, 9)
+            ),
+            Some((2, 2))
+        );
     }
 }

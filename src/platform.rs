@@ -308,6 +308,7 @@ struct ToolWindowState {
     input: Input,
     last_frame_at: Instant,
     last_non_zero_window_size: Option<PhysicalSize<u32>>,
+    last_viewport: Option<Viewport>,
 }
 
 struct PlatformApp<G> {
@@ -325,6 +326,7 @@ struct PlatformApp<G> {
     fps_timer: Instant,
     fps_frames: u32,
     last_non_zero_window_size: Option<PhysicalSize<u32>>,
+    last_viewport: Option<Viewport>,
     pending_error: Option<EngineError>,
     #[cfg(feature = "diagnostics")]
     diagnostics: Option<DiagnosticsWriter>,
@@ -358,6 +360,7 @@ impl<G: Game> PlatformApp<G> {
             fps_timer: now,
             fps_frames: 0,
             last_non_zero_window_size: None,
+            last_viewport: None,
             pending_error: None,
             #[cfg(feature = "diagnostics")]
             diagnostics: None,
@@ -388,6 +391,7 @@ impl<G: Game> PlatformApp<G> {
             fps_timer: now,
             fps_frames: 0,
             last_non_zero_window_size: None,
+            last_viewport: None,
             pending_error: None,
             #[cfg(feature = "diagnostics")]
             diagnostics: None,
@@ -445,6 +449,7 @@ impl<G: Game> PlatformApp<G> {
         let Some(viewport) = self.renderer.as_ref().map(Renderer::viewport) else {
             return;
         };
+        remap_input_for_viewport(&mut self.input, &mut self.last_viewport, viewport);
 
         self.gamepads.poll(&mut self.input);
 
@@ -619,6 +624,7 @@ impl<G: Game> PlatformApp<G> {
             input,
             last_frame_at: Instant::now(),
             last_non_zero_window_size: None,
+            last_viewport: None,
         });
     }
 
@@ -636,6 +642,7 @@ impl<G: Game> PlatformApp<G> {
             state.last_frame_at = now;
             let surface_size = size_from_physical(state.window.inner_size());
             let viewport = state.renderer.viewport();
+            remap_input_for_viewport(&mut state.input, &mut state.last_viewport, viewport);
 
             let mut frame = ToolFrame {
                 framebuffer: &mut state.framebuffer,
@@ -669,13 +676,28 @@ impl<G: Game> PlatformApp<G> {
         self.sync_tool_window(event_loop);
     }
 
+    fn input_viewport(&self) -> Option<Viewport> {
+        let window = self.window.as_ref()?;
+        Some(input_viewport(
+            self.renderer.as_ref().map(Renderer::viewport),
+            window.inner_size(),
+            Size {
+                width: self.framebuffer.width(),
+                height: self.framebuffer.height(),
+            },
+        ))
+    }
+
     fn update_mouse_position(&mut self, position: PhysicalPosition<f64>) {
-        let position = self.framebuffer_position(position);
-        self.input.set_mouse_position(position);
+        let Some(viewport) = self.input_viewport() else {
+            return;
+        };
+        self.input
+            .set_mouse_surface_position(Some((position.x, position.y)), viewport);
     }
 
     fn update_touch(&mut self, touch: winit::event::Touch) {
-        let Some(window) = self.window.as_ref() else {
+        let Some(viewport) = self.input_viewport() else {
             return;
         };
 
@@ -683,29 +705,9 @@ impl<G: Game> PlatformApp<G> {
             self.audio.activate();
         }
 
-        self.input.push_touch(touch_from_winit(
-            touch.id,
-            touch.phase,
-            touch.location,
-            current_viewport(
-                window.inner_size(),
-                self.config.framebuffer_width,
-                self.config.framebuffer_height,
-            ),
-        ));
-    }
-
-    fn framebuffer_position(&self, position: PhysicalPosition<f64>) -> Option<(i32, i32)> {
-        let window = self.window.as_ref()?;
-
-        surface_to_framebuffer_position(
-            position,
-            current_viewport(
-                window.inner_size(),
-                self.config.framebuffer_width,
-                self.config.framebuffer_height,
-            ),
-        )
+        let mapped = touch_from_winit(touch.id, touch.phase, touch.location, viewport);
+        self.input
+            .push_touch_with_surface_position(mapped, Some((touch.location.x, touch.location.y)));
     }
 
     fn create_window_and_renderer(&mut self, event_loop: &ActiveEventLoop) {
@@ -908,28 +910,33 @@ impl<G: Game> PlatformApp<G> {
                     .add_mouse_wheel_steps(mouse_wheel_steps_from_winit(delta));
             }
             WindowEvent::CursorMoved { position, .. } => {
-                let viewport = current_viewport(
+                let viewport = input_viewport(
+                    Some(state.renderer.viewport()),
                     state.window.inner_size(),
-                    state.config.framebuffer_width,
-                    state.config.framebuffer_height,
+                    Size {
+                        width: state.framebuffer.width(),
+                        height: state.framebuffer.height(),
+                    },
                 );
                 state
                     .input
-                    .set_mouse_position(surface_to_framebuffer_position(position, viewport));
+                    .set_mouse_surface_position(Some((position.x, position.y)), viewport);
             }
-            WindowEvent::CursorLeft { .. } => state.input.set_mouse_position(None),
+            WindowEvent::CursorLeft { .. } => state.input.clear_mouse_position(),
             WindowEvent::Touch(touch) => {
-                let viewport = current_viewport(
+                let viewport = input_viewport(
+                    Some(state.renderer.viewport()),
                     state.window.inner_size(),
-                    state.config.framebuffer_width,
-                    state.config.framebuffer_height,
+                    Size {
+                        width: state.framebuffer.width(),
+                        height: state.framebuffer.height(),
+                    },
                 );
-                state.input.push_touch(touch_from_winit(
-                    touch.id,
-                    touch.phase,
-                    touch.location,
-                    viewport,
-                ));
+                let mapped = touch_from_winit(touch.id, touch.phase, touch.location, viewport);
+                state.input.push_touch_with_surface_position(
+                    mapped,
+                    Some((touch.location.x, touch.location.y)),
+                );
             }
             WindowEvent::Focused(focused) => {
                 state.last_frame_at = Instant::now();
@@ -1074,7 +1081,7 @@ impl<G: Game> ApplicationHandler<PlatformEvent> for PlatformApp<G> {
                     .add_mouse_wheel_steps(mouse_wheel_steps_from_winit(delta));
             }
             WindowEvent::CursorMoved { position, .. } => self.update_mouse_position(position),
-            WindowEvent::CursorLeft { .. } => self.input.set_mouse_position(None),
+            WindowEvent::CursorLeft { .. } => self.input.clear_mouse_position(),
             WindowEvent::Touch(touch) => {
                 #[cfg(not(target_arch = "wasm32"))]
                 if self
@@ -1138,6 +1145,34 @@ fn simulation_delta_time(elapsed: Duration) -> Duration {
 fn remember_non_zero_size(last_size: &mut Option<PhysicalSize<u32>>, size: PhysicalSize<u32>) {
     if size.width != 0 && size.height != 0 {
         *last_size = Some(size);
+    }
+}
+
+/// Resolves the geometry used to interpret pointer/touch events.
+///
+/// The renderer viewport is the reference: it is the geometry the game sees in
+/// `Frame::viewport`. The fallback is only used before a renderer exists.
+fn input_viewport(
+    renderer_viewport: Option<Viewport>,
+    window_size: PhysicalSize<u32>,
+    framebuffer_size: Size,
+) -> Viewport {
+    renderer_viewport.unwrap_or_else(|| {
+        current_viewport(window_size, framebuffer_size.width, framebuffer_size.height)
+    })
+}
+
+/// Re-resolves pointer/touch coordinates with the geometry that is actually
+/// presented. Runs at most once per distinct viewport so an unchanged frame
+/// never discards or reinterprets the input snapshot.
+fn remap_input_for_viewport(
+    input: &mut Input,
+    last_viewport: &mut Option<Viewport>,
+    viewport: Viewport,
+) {
+    if *last_viewport != Some(viewport) {
+        input.remap_positions_to(viewport);
+        *last_viewport = Some(viewport);
     }
 }
 
@@ -1370,15 +1405,16 @@ mod tests {
     use super::should_prefer_x11_on_wsl;
     use super::{
         EngineConfig, Key, MAX_FRAME_DELTA, MouseButton, TouchPhase, current_viewport,
-        key_from_winit, mouse_button_from_winit, mouse_wheel_steps_from_winit,
-        remember_non_zero_size, simulation_delta_time, surface_to_framebuffer_position,
-        touch_from_winit, touch_phase_from_winit, validate_config,
+        input_viewport, key_from_winit, mouse_button_from_winit, mouse_wheel_steps_from_winit,
+        remap_input_for_viewport, remember_non_zero_size, simulation_delta_time,
+        surface_to_framebuffer_position, touch_from_winit, touch_phase_from_winit, validate_config,
     };
     #[cfg(not(target_arch = "wasm32"))]
     use super::{
         ToolWindowConfig, ToolWindowMode, is_fullscreen_shortcut, tool_mode_blocks_primary,
         tool_window_surface_matches, validate_tool_window_config,
     };
+    use crate::{Input, Size, Viewport};
     use winit::dpi::{PhysicalPosition, PhysicalSize};
     #[cfg(not(target_arch = "wasm32"))]
     use winit::keyboard::ModifiersState;
@@ -1613,6 +1649,67 @@ mod tests {
             surface_to_framebuffer_position(PhysicalPosition::new(1080.0, 10.0), viewport),
             None
         );
+    }
+
+    #[test]
+    fn input_mapping_uses_reference_geometry_when_it_is_stable() {
+        let reference = current_viewport(PhysicalSize::new(100, 100), 20, 20);
+        let resolved = input_viewport(
+            Some(reference),
+            PhysicalSize::new(100, 100),
+            Size {
+                width: 10,
+                height: 10,
+            },
+        );
+
+        assert_eq!(resolved, reference);
+        assert_eq!(resolved.map_surface_position(50.0, 50.0), Some((10, 10)));
+        assert_eq!(
+            input_viewport(
+                Some(reference),
+                PhysicalSize::new(100, 100),
+                Size {
+                    width: 10,
+                    height: 10,
+                }
+            )
+            .map_surface_position(50.0, 50.0),
+            Some((10, 10))
+        );
+    }
+
+    #[test]
+    fn remaps_pointer_only_when_presentation_geometry_changes() {
+        let framebuffer = Size {
+            width: 10,
+            height: 10,
+        };
+        let first = Viewport::new(
+            Size {
+                width: 100,
+                height: 100,
+            },
+            framebuffer,
+        );
+        let second = Viewport::new(
+            Size {
+                width: 200,
+                height: 200,
+            },
+            framebuffer,
+        );
+
+        let mut input = Input::default();
+        input.set_mouse_surface_position(Some((50.0, 50.0)), first);
+        assert_eq!(input.mouse_position(), Some((5, 5)));
+
+        let mut last = Some(first);
+        remap_input_for_viewport(&mut input, &mut last, first);
+        assert_eq!(input.mouse_position(), Some((5, 5)));
+
+        remap_input_for_viewport(&mut input, &mut last, second);
+        assert_eq!(input.mouse_position(), Some((2, 2)));
     }
 
     #[test]

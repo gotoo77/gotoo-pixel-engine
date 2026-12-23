@@ -22,6 +22,7 @@ mod pixel;
 mod pixel_game_host;
 mod platform;
 mod presentation;
+mod presentation_geometry;
 mod renderer;
 mod sfx_manifest;
 mod sprite;

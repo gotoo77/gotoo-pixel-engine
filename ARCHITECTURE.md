@@ -173,6 +173,13 @@ Expose `Size`, `Rect` et `Viewport`.
 framebuffer et calcule letterboxing/pillarboxing. Le même viewport sert au rendu
 et au mapping souris/tactile.
 
+La résolution géométrique commune est partagée en interne par le viewport, la
+composition de surfaces pixel et `PixelGameHost`. Deux comportements Fit
+historiques restent distingués : l'arrondi `f64` du viewport et la division
+entière de la composition pixel. `Integer` est opt-in et strict, sans repli
+silencieux. Le mapping des entrées hébergées réutilise la géométrie réellement
+présentée.
+
 `Rect` contient également les petites opérations géométriques déjà démontrées,
 notamment `contains()` et `intersects()`. La règle est de réutiliser ces
 primitives avant d'envisager une bibliothèque Geometry2D plus large.
