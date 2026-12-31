@@ -203,6 +203,7 @@ struct LayerBuilder {
 struct CompileState<'a> {
     document: &'a SceneDocument,
     catalog: &'a ResourceCatalog,
+    scene_name: &'a str,
     node_count: usize,
     instance_ids: HashSet<String>,
     ui_ids: HashSet<UiId>,
@@ -210,10 +211,11 @@ struct CompileState<'a> {
 }
 
 impl<'a> CompileState<'a> {
-    fn new(document: &'a SceneDocument, catalog: &'a ResourceCatalog) -> Self {
+    fn new(document: &'a SceneDocument, catalog: &'a ResourceCatalog, scene_name: &'a str) -> Self {
         Self {
             document,
             catalog,
+            scene_name,
             node_count: 0,
             instance_ids: HashSet::new(),
             ui_ids: HashSet::new(),
@@ -364,7 +366,7 @@ impl<'a> CompileState<'a> {
                             message: "action must not be empty".to_string(),
                         });
                     }
-                    let id = stable_ui_id(&path);
+                    let id = stable_ui_id(self.scene_name, &path);
                     if !self.ui_ids.insert(id) {
                         return Err(SceneError::DuplicateId { id: path.clone() });
                     }
@@ -614,9 +616,17 @@ impl CompiledScene {
             .ok_or_else(|| SceneError::UnknownScene {
                 scene: scene_name.to_string(),
             })?;
+        let mut layer_ids = HashSet::new();
+        for layer in &scene.layers {
+            if !layer_ids.insert(layer.id.as_str()) {
+                return Err(SceneError::DuplicateId {
+                    id: layer.id.clone(),
+                });
+            }
+        }
         validate_scene_params(scene_name, scene, scene_params)?;
 
-        let mut state = CompileState::new(document, catalog);
+        let mut state = CompileState::new(document, catalog, scene_name);
         let mut compiled_layers = Vec::new();
         let mut layout_nodes = Vec::new();
         for layer_def in &scene.layers {
@@ -780,6 +790,11 @@ impl SceneRuntime {
     }
 
     /// Re-resolves the current document for another scene/parameters.
+    ///
+    /// A successful change of scene or active layer suspends interaction
+    /// through the existing `ui::resolved` primitive before installing the
+    /// new resolution (captures cleared, neutral barrier, focus repaired).
+    /// Failure leaves the current scene and interaction state untouched.
     pub fn rebuild(
         &mut self,
         scene: &str,
@@ -792,6 +807,11 @@ impl SceneRuntime {
             scene_params,
             self.bounds,
         )?;
+        if scene != self.scene_name
+            || compiled.layout.active_layer != self.compiled.layout.active_layer
+        {
+            self.interaction.suspend();
+        }
         self.scene_name = scene.to_string();
         self.scene_params = scene_params.clone();
         self.compiled = compiled;
@@ -822,62 +842,78 @@ impl SceneRuntime {
 
     /// Updates one typed parameter of a declared instance and re-resolves the
     /// scene while keeping the registered resources untouched.
+    ///
+    /// Only an instance resolved in a visible layer of the current scene is
+    /// addressable. Instances in invisible layers (or nested inside component
+    /// definitions) are refused with `SceneError::UnknownInstance` before any
+    /// mutation. Validation and resolution are atomic: on error the previous
+    /// value, compiled scene and resolution counter are restored/unchanged.
     pub fn set_instance_param(
         &mut self,
         instance_id: &str,
         name: &str,
         value: ParamValue,
     ) -> Result<(), SceneError> {
-        let Some(scene) = self.document.scenes.get_mut(&self.scene_name) else {
-            return Err(SceneError::UnknownScene {
-                scene: self.scene_name.clone(),
-            });
-        };
-        let mut found = false;
-        let mut previous = None;
-        for layer in &mut scene.layers {
-            if let Some(params) = find_instance_params(&mut layer.root, instance_id) {
-                found = true;
-                previous = params.insert(name.to_string(), value);
-                break;
-            }
-        }
-        if !found {
-            return Err(SceneError::UnknownInstance {
+        let layer_id = self
+            .compiled
+            .layers
+            .iter()
+            .find(|layer| {
+                layer
+                    .instances
+                    .iter()
+                    .any(|instance| instance.id == instance_id)
+            })
+            .map(|layer| layer.id.clone())
+            .ok_or_else(|| SceneError::UnknownInstance {
                 instance: instance_id.to_string(),
-            });
-        }
-        match CompiledScene::compile(
+            })?;
+        let previous = {
+            let Some(scene) = self.document.scenes.get_mut(&self.scene_name) else {
+                return Err(SceneError::UnknownScene {
+                    scene: self.scene_name.clone(),
+                });
+            };
+            let Some(layer) = scene.layers.iter_mut().find(|layer| layer.id == layer_id) else {
+                return Err(SceneError::UnknownInstance {
+                    instance: instance_id.to_string(),
+                });
+            };
+            let Some(params) = find_instance_params(&mut layer.root, instance_id) else {
+                return Err(SceneError::UnknownInstance {
+                    instance: instance_id.to_string(),
+                });
+            };
+            params.insert(name.to_string(), value)
+        };
+        let compiled = match CompiledScene::compile(
             &self.document,
             &self.catalog,
             &self.scene_name,
             &self.scene_params,
             self.bounds,
         ) {
-            Ok(compiled) => {
-                self.compiled = compiled;
-                self.resolution_count += 1;
-                Ok(())
-            }
+            Ok(compiled) => compiled,
             Err(error) => {
-                if let Some(scene) = self.document.scenes.get_mut(&self.scene_name) {
-                    for layer in &mut scene.layers {
-                        if let Some(params) = find_instance_params(&mut layer.root, instance_id) {
-                            match previous {
-                                Some(previous) => {
-                                    params.insert(name.to_string(), previous);
-                                }
-                                None => {
-                                    params.remove(name);
-                                }
-                            }
-                            break;
+                if let Some(scene) = self.document.scenes.get_mut(&self.scene_name)
+                    && let Some(layer) = scene.layers.iter_mut().find(|layer| layer.id == layer_id)
+                    && let Some(params) = find_instance_params(&mut layer.root, instance_id)
+                {
+                    match previous {
+                        Some(previous) => {
+                            params.insert(name.to_string(), previous);
+                        }
+                        None => {
+                            params.remove(name);
                         }
                     }
                 }
-                Err(error)
+                return Err(error);
             }
-        }
+        };
+        self.compiled = compiled;
+        self.resolution_count += 1;
+        Ok(())
     }
 
     /// Bridges platform focus/reset lifecycle into the interaction state before
@@ -1262,10 +1298,14 @@ fn place(parent: Rect, width: u32, height: u32, placement: Placement) -> Rect {
     }
 }
 
-fn stable_ui_id(path: &str) -> UiId {
+fn stable_ui_id(scene: &str, path: &str) -> UiId {
     let mut hash = 0xcbf29ce484222325_u64;
-    for byte in path.as_bytes() {
-        hash ^= u64::from(*byte);
+    for part in [scene, path] {
+        for byte in part.as_bytes() {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+        hash ^= 0xff;
         hash = hash.wrapping_mul(0x100000001b3);
     }
     if hash == UiId::ROOT.raw() {

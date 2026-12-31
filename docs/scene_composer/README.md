@@ -129,6 +129,16 @@ Points contractuels :
   les référencent par `{"param": "nom"}`. Aucun `eval`, aucune expression, aucun
   accès au monde. Un paramètre non référencé est refusé (`UnknownParam`), un
   paramètre manquant ou de mauvais type est refusé.
+- **Mise à jour d'instance v0 (`set_instance_param`)** : seule une instance
+  déclarée et résolue dans une couche visible de la scène courante, identifiée
+  uniquement par son `id` d'instance, peut être modifiée. Une instance de couche
+  invisible (ou imbriquée dans une définition de composant) est refusée avec
+  `UnknownInstance` ; aucune mutation n'a lieu. Un identifiant homonyme dans une
+  couche invisible n'est jamais ciblé : la résolution part de la couche visible
+  compilée correspondante. Toute erreur (paramètre inconnu, type incorrect, valeur
+  invalide, échec de compilation) restaure exactement la valeur précédente et ne
+  remplace ni la compilation courante ni le compteur de résolutions. Un appel
+  réussi ne réinitialise pas l'interaction locale.
 - **Paramètres réservés d'instance** : `selected: bool` et `disabled: bool`
   (optionnels, défaut `false`), utilisés pour les états visuels et l'activation.
 - **États visuels** : `hovered`, `selected`, `focused`, `pressed`, `disabled`.
@@ -137,9 +147,21 @@ Points contractuels :
 - **Dérivation des états** : `focused`, `hovered`, `pressed` viennent exclusivement
   du noyau `ui::resolved` (capture souris/tactile pour `pressed`) ; `selected` et
   `disabled` viennent des paramètres réservés de l'instance.
-- **Identifiants** : les identifiants d'instances sont uniques dans la scène ; les
-  `UiId` sont dérivés par FNV-1a du chemin stable couche/instance/nœud, distincts
-  et conservés à travers resize/recomposition.
+- **Identifiants** : les identifiants d'instances sont uniques parmi les couches
+  visibles de la scène ; les `id` de couches sont uniques dans une scène (couches
+  invisibles comprises) mais peuvent être réutilisés dans une autre scène. Les
+  `UiId` sont dérivés par FNV-1a du nom de scène et du chemin stable
+  couche/instance/nœud, distincts entre scènes et conservés à travers
+  resize/recomposition intra-scène.
+- **Transitions de scène/couche** : un `rebuild` réussi qui change de scène ou de
+  couche active appelle la primitive existante `ResolvedState::suspend` avant
+  d'installer la nouvelle scène : captures souris/tactiles annulées, barrière
+  neutre respectée, focus réparé dans la nouvelle surface ; un ancien geste ne
+  peut pas activer la nouvelle surface. Le suivi plateforme des resets/focus
+  (`synchronize_input`) est conservé. Un `resize`, un `set_instance_param` ou un
+  `rebuild` réussi dans la même scène et la même couche active ne réinitialisent
+  pas l'interaction locale. Un `rebuild` ou `resize` en échec laisse la scène
+  courante, sa compilation et son état d'interaction intacts.
 - **Rendu pur** : `draw` ne reparse rien, ne décode aucune image, n'appelle aucun
   générateur et ne mute ni le document ni le monde.
 - **Une seule couche active** : les couches sont dessinées de l'arrière vers
@@ -287,9 +309,14 @@ Référence des champs :
 - `version` : doit valoir `0` (`SCENE_FORMAT_VERSION`).
 - `components` : dictionnaire nom → composant ; `root` doit être un `group`.
 - `scenes` : dictionnaire nom → `{ "layers": [...] }` ; au moins une couche.
-- `layers[].id` : identifiant stable de couche ; `visible` : booléen littéral ou
+- `layers[].id` : identifiant stable de couche, unique dans la scène (y compris
+  couches invisibles ; un doublon est refusé avec `DuplicateId`) et réutilisable
+  comme identité locale dans une autre scène ; `visible` : booléen littéral ou
   `{"param": "..."}` de type booléen ; la couche la plus haute visible est la seule
-  couche interactive.
+  couche interactive. Les couches invisibles sont compilées paresseusement : leurs
+  ressources, paramètres et générateurs ne sont résolus qu'au moment où elles
+  deviennent visibles (un générateur de couche invisible n'est pas exécuté pour
+  valider un paramètre).
 - Nœuds : `id`, `placement` (`anchor` par défaut `top_left`, `x`, `y`), `size`
   (`width`/`height` en `{"px": n}` ou `{"percent": n}`), `z` (tri stable des
   frères par ordre croissant).
@@ -304,7 +331,9 @@ Référence des champs :
   - `image` : `asset`, `region` optionnelle (littérale ou paramètre `Region`),
     `fit` ∈ `contain|cover|stretch`, `filter` ∈ `nearest|linear`.
   - `text` : `text`, `color`, `color_states`, `font`, `px` (0..=256),
-    `align` ∈ `left|center|right`.
+    `align` ∈ `left|center|right`. `px` est utilisé par les polices outline
+    (`outline-fonts`) ; pour une police bitmap enregistrée par
+    `register_bitmap_font`, l'échelle enregistrée est utilisée et `px` est ignoré.
   - `procedural` : `generator`, `seed` (nombre entier non négatif).
 - Bornes : `MAX_SCENE_JSON_BYTES = 262144`, `MAX_SCENE_DEPTH = 16`,
   `MAX_SCENE_NODES = 256`, `MAX_LAYOUT_EXTENT = 16384`.
@@ -449,7 +478,7 @@ Résultats mesurés : `scripts/dev.py check` → `EXIT:0` (`TIME:78.86`) ;
 `cargo test --locked --lib --examples --tests --features outline-fonts` → `EXIT:0` ;
 `scripts/dev.py check-web` → `EXIT:0`. Détails et sorties ci-dessous.
 
-Couverture des tests `tests/scene_composer.rs` (19 tests) :
+Couverture des tests `tests/scene_composer.rs` (29 tests) :
 
 - identités distinctes et stables entre instances ;
 - géométrie à deux résolutions et après `resize` ;
@@ -464,7 +493,22 @@ Couverture des tests `tests/scene_composer.rs` (19 tests) :
 - couche modale unique et non-propagation aux cibles derrière ;
 - instance désactivée peinte mais non activable ;
 - cibles interactives qui se chevauchent refusées ;
-- cycle de vie focus via `synchronize_input`.
+- cycle de vie focus via `synchronize_input` ;
+- changement de scène pendant un appui souris ou tactile : aucune activation
+  héritée, identités `UiId` distinctes entre scènes, clic/geste frais fonctionnel
+  après neutralité ;
+- transition de couche active (modale) : confirmation suspendue pendant la
+  transition, focus réparé dans la nouvelle surface, reprise clavier/manette
+  sémantique ;
+- échec de `rebuild`/`resize` : scène, layout, métriques et interaction conservés ;
+- `resize` et `set_instance_param` visibles : interaction locale non réinitialisée ;
+- instance de couche invisible : mise à jour refusée avec état document/layout/
+  métriques inchangé, puis ouverture et mise à jour valide ;
+- homonyme invisible/visible : seule l'instance visible est modifiée ;
+- instance visible : rollback exact sur paramètre inconnu ou mauvais type ;
+- identifiants de couches dupliqués refusés (y compris couche invisible) ;
+- réutilisation d'un composant contenant une instance imbriquée : `DuplicateId`
+  conservé comme limite v0 documentée.
 
 Tests de la démo (`examples/gpe_scene_composer.rs`, 6 tests avec ceux du générateur
 `island`) :
@@ -690,6 +734,11 @@ Non supporté en v0 (hors périmètre) :
   conformément au contrat `ui::resolved`) ;
 - hot reload de fichiers ; un rebuild de l'exemple/paquet statique est nécessaire
   après édition JSON ;
+- composition réutilisable d'un composant contenant lui-même une instance
+  imbriquée : deux instances d'un tel composant échouent actuellement avec
+  `DuplicateId` (test `component_with_nested_instance_reuse_reports_duplicate_id`).
+  C'est une limite connue du modèle d'identité v0, à traiter séparément avec un
+  contrat de chemins d'instance ;
 - stabilisation de l'API ou intégration Pirates (aucune modification de Pirates
   dans P00).
 
@@ -698,6 +747,25 @@ Non supporté en v0 (hors périmètre) :
 - Le format JSON v0 est expérimental et peut évoluer ; les champs inconnus ne sont
   pas systématiquement rejetés sur `NodeDef` (Serde + `flatten`), même si les
   champs principaux sont validés à la résolution.
+- Les couches invisibles sont validées paresseusement : leurs références de
+  ressources, paramètres, identifiants d'instances et générateurs ne sont
+  contrôlés que lors de leur première compilation visible. Les identifiants de
+  couches dupliqués et les mises à jour d'instances invisibles sont en revanche
+  refusés immédiatement.
+- Frontière de confiance des générateurs hôtes : GSC vérifie que le générateur est
+  enregistré sous le nom déclaré, l'appelle à chaque compilation (jamais pendant
+  `draw`), met en cache sa sortie et vérifie pour chaque commande `Image` que
+  l'asset existe et que la région est dans les bornes de l'image. GSC ne borne ni
+  le nombre de commandes, ni les coordonnées/tailles/rayons/largeurs de bordure des
+  commandes, ni la durée, la mémoire ou les paniques éventuelles du générateur :
+  c'est un contrat de confiance, pas un sandbox. Le déterminisme pour un même
+  `ProceduralInput { rect, seed }` est la responsabilité du générateur hôte.
+- Le benchmark `examples/gpe_scene_composer_cost.rs` mesure une scène simple de
+  4 nœuds (rectangle, panneau bordé, image d'atlas, texte bitmap) en CPU sur
+  framebuffer logiciel : résolution initiale puis 120 dessins par résolution. Il ne
+  mesure ni `update`, ni `rebuild`/`resize`/`set_instance_param`, ni les
+  générateurs, ni les polices outline, ni les scènes complexes, ni WASM. Ce n'est
+  pas une preuve de performance générale ni une promesse de FPS.
 - `OutlineFont` garde son cache de glyphes interne ; le premier rendu d'un glyphe
   effectue sa rastérisation, comme dans le reste de GPE.
 - Les mesures de coût sont CPU (framebuffer logiciel), pas une promesse de FPS.

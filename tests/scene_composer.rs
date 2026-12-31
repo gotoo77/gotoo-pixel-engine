@@ -738,6 +738,7 @@ fn modal_layer_is_the_only_interactive_layer() {
     let mut modal_params = BTreeMap::new();
     modal_params.insert("show_modal".to_string(), ParamValue::Bool(true));
     runtime.rebuild("modal_demo", &modal_params).unwrap();
+    runtime.update(UiInput::default()).unwrap();
     assert_eq!(runtime.active_layer(), "modal");
     assert_eq!(runtime.targets().len(), 1);
     assert_eq!(runtime.targets()[0].instance_id, "modal_button");
@@ -1231,4 +1232,563 @@ fn synchronize_input_exposes_platform_focus_lifecycle() {
     assert!(!runtime.synchronize_input(&input));
     runtime.update(UiInput::default()).unwrap();
     assert!(runtime.synchronize_input(&input));
+}
+
+fn button_scene_json() -> String {
+    r##"{
+        "version": 0,
+        "components": {
+            "button": {
+                "root": {"kind":"group","id":"root","children":[
+                    {"kind":"rect","id":"bg","size":{"width":{"percent":100},"height":{"percent":100}},"fill":"#223344"}
+                ]}
+            }
+        },
+        "scenes": {
+            "a": {"layers": [{"id":"base","root":{"kind":"group","id":"root","children":[
+                {"kind":"instance","id":"button","component":"button","action":"action_a",
+                 "placement":{"anchor":"top_left"},"size":{"width":{"px":100},"height":{"px":100}}}
+            ]}}]},
+            "b": {"layers": [{"id":"base","root":{"kind":"group","id":"root","children":[
+                {"kind":"instance","id":"button","component":"button","action":"action_b",
+                 "placement":{"anchor":"top_left"},"size":{"width":{"px":100},"height":{"px":100}}}
+            ]}}]}
+        }
+    }"##
+    .to_string()
+}
+
+fn modal_transition_json() -> String {
+    r##"{
+        "version": 0,
+        "components": {
+            "button": {
+                "root": {"kind":"group","id":"root","children":[
+                    {"kind":"rect","id":"bg","size":{"width":{"percent":100},"height":{"percent":100}},"fill":"#223344"}
+                ]}
+            }
+        },
+        "scenes": {
+            "modal_demo": {
+                "layers": [
+                    {"id":"base","root":{"kind":"group","id":"base_root","children":[
+                        {"kind":"instance","id":"base_button","component":"button","action":"base_click",
+                         "placement":{"anchor":"top_left"},"size":{"width":{"px":100},"height":{"px":100}}}
+                    ]}},
+                    {"id":"modal","visible":{"param":"show_modal"},
+                     "root":{"kind":"group","id":"modal_root","children":[
+                        {"kind":"instance","id":"modal_button","component":"button","action":"modal_click",
+                         "placement":{"anchor":"top_left"},"size":{"width":{"px":100},"height":{"px":100}}}
+                    ]}}
+                ]
+            }
+        }
+    }"##
+    .to_string()
+}
+
+fn hidden_and_visible_instance_json() -> String {
+    r##"{
+        "version": 0,
+        "components": {
+            "card": {
+                "root": {"kind":"group","id":"root","children":[
+                    {"kind":"rect","id":"bg","size":{"width":{"percent":100},"height":{"percent":100}},"fill":"#223344"},
+                    {"kind":"text","id":"label","size":{"width":{"percent":100},"height":{"px":12}},
+                     "text":{"param":"label"},"font":"ui","px":12.0,"color":"#ffffff"}
+                ]}
+            }
+        },
+        "scenes": {
+            "s": {
+                "layers": [
+                    {"id":"base",
+                     "root":{"kind":"group","id":"base_root","children":[
+                        {"kind":"instance","id":"visible_card","component":"card","action":"pick",
+                         "placement":{"anchor":"top_left","y":60},"size":{"width":{"px":100},"height":{"px":40}},
+                         "params":{"label":{"kind":"text","value":"Visible"}}}
+                    ]}},
+                    {"id":"hidden","visible":{"param":"show_hidden"},
+                     "root":{"kind":"group","id":"hidden_root","children":[
+                        {"kind":"instance","id":"hidden_card","component":"card",
+                         "placement":{"anchor":"top_left"},"size":{"width":{"px":100},"height":{"px":40}},
+                         "params":{"label":{"kind":"text","value":"Hidden"}}}
+                    ]}}
+                ]
+            },
+            "homonyms": {
+                "layers": [
+                    {"id":"hidden","visible":{"param":"show_hidden"},
+                     "root":{"kind":"group","id":"hidden_root","children":[
+                        {"kind":"instance","id":"card","component":"card",
+                         "placement":{"anchor":"top_left"},"size":{"width":{"px":100},"height":{"px":40}},
+                         "params":{"label":{"kind":"text","value":"Hidden"}}}
+                    ]}},
+                    {"id":"base",
+                     "root":{"kind":"group","id":"base_root","children":[
+                        {"kind":"instance","id":"card","component":"card","action":"pick",
+                         "placement":{"anchor":"top_left","y":60},"size":{"width":{"px":100},"height":{"px":40}},
+                         "params":{"label":{"kind":"text","value":"Visible"}}}
+                    ]}}
+                ]
+            }
+        }
+    }"##
+    .to_string()
+}
+
+fn instance_label(runtime: &SceneRuntime, scene: &str, layer_id: &str, instance: &str) -> String {
+    let scene = &runtime.document().scenes[scene];
+    let layer = scene
+        .layers
+        .iter()
+        .find(|layer| layer.id == layer_id)
+        .expect("layer exists");
+    fn find(
+        runtime_node: &gotoo_pixel_engine::scene_composer::NodeDef,
+        instance: &str,
+    ) -> Option<String> {
+        use gotoo_pixel_engine::scene_composer::NodeKind;
+        match &runtime_node.kind {
+            NodeKind::Instance { params, .. } if runtime_node.id == instance => {
+                match params.get("label") {
+                    Some(ParamValue::Text(value)) => Some(value.clone()),
+                    Some(other) => Some(format!("{other:?}")),
+                    None => Some("<none>".to_string()),
+                }
+            }
+            NodeKind::Group { children } => children.iter().find_map(|child| find(child, instance)),
+            _ => None,
+        }
+    }
+    find(&layer.root, instance).expect("instance exists")
+}
+
+#[test]
+fn scene_rebuild_neutralizes_mouse_capture_and_separates_ui_identities() {
+    let document = SceneDocument::from_json_str(&button_scene_json()).unwrap();
+    let mut runtime =
+        SceneRuntime::new(document, catalog(), "a", &BTreeMap::new(), bounds(320, 200)).unwrap();
+    let old_ui = runtime.targets()[0].ui_id;
+    runtime
+        .update(pointer_input((50, 50), true, false))
+        .unwrap();
+
+    runtime.rebuild("b", &BTreeMap::new()).unwrap();
+    let new_ui = runtime.targets()[0].ui_id;
+    assert_ne!(old_ui, new_ui);
+
+    let release = runtime
+        .update(pointer_input((50, 50), false, true))
+        .unwrap();
+    assert!(
+        release.activation.is_none(),
+        "old press must not activate the rebuilt scene"
+    );
+
+    // Consume the neutral snapshot required after suspension.
+    assert!(
+        runtime
+            .update(UiInput::default())
+            .unwrap()
+            .activation
+            .is_none()
+    );
+
+    let fresh_press = runtime
+        .update(pointer_input((50, 50), true, false))
+        .unwrap();
+    assert!(fresh_press.activation.is_none());
+    let fresh_release = runtime
+        .update(pointer_input((50, 50), false, true))
+        .unwrap();
+    let activation = fresh_release.activation.expect("fresh click activates");
+    assert_eq!(activation.instance_id, "button");
+    assert_eq!(activation.action, "action_b");
+    assert!(
+        runtime
+            .update(pointer_input((50, 50), false, true))
+            .unwrap()
+            .activation
+            .is_none()
+    );
+}
+
+#[test]
+fn scene_rebuild_neutralizes_touch_capture() {
+    let document = SceneDocument::from_json_str(&button_scene_json()).unwrap();
+    let mut runtime =
+        SceneRuntime::new(document, catalog(), "a", &BTreeMap::new(), bounds(320, 200)).unwrap();
+    let started = [Touch {
+        id: 7,
+        phase: TouchPhase::Started,
+        position: Some((50, 50)),
+    }];
+    runtime
+        .update(UiInput {
+            touches: &started,
+            ..UiInput::default()
+        })
+        .unwrap();
+
+    runtime.rebuild("b", &BTreeMap::new()).unwrap();
+
+    let ended = [Touch {
+        id: 7,
+        phase: TouchPhase::Ended,
+        position: Some((50, 50)),
+    }];
+    let stale_end = runtime
+        .update(UiInput {
+            touches: &ended,
+            ..UiInput::default()
+        })
+        .unwrap();
+    assert!(
+        stale_end.activation.is_none(),
+        "old touch must not activate the rebuilt scene"
+    );
+
+    runtime.update(UiInput::default()).unwrap();
+
+    let fresh_started = [Touch {
+        id: 8,
+        phase: TouchPhase::Started,
+        position: Some((50, 50)),
+    }];
+    runtime
+        .update(UiInput {
+            touches: &fresh_started,
+            ..UiInput::default()
+        })
+        .unwrap();
+    let fresh_ended = [Touch {
+        id: 8,
+        phase: TouchPhase::Ended,
+        position: Some((50, 50)),
+    }];
+    let activation = runtime
+        .update(UiInput {
+            touches: &fresh_ended,
+            ..UiInput::default()
+        })
+        .unwrap()
+        .activation
+        .expect("fresh touch activates");
+    assert_eq!(activation.instance_id, "button");
+    assert_eq!(activation.action, "action_b");
+}
+
+#[test]
+fn active_layer_transition_suspends_confirm_and_repairs_focus() {
+    let document = SceneDocument::from_json_str(&modal_transition_json()).unwrap();
+    let base_params = BTreeMap::from([("show_modal".to_string(), ParamValue::Bool(false))]);
+    let modal_params = BTreeMap::from([("show_modal".to_string(), ParamValue::Bool(true))]);
+    let mut runtime = SceneRuntime::new(
+        document,
+        catalog(),
+        "modal_demo",
+        &base_params,
+        bounds(320, 200),
+    )
+    .unwrap();
+    let first = runtime.update(UiInput::default()).unwrap();
+    assert_eq!(first.focused.as_deref(), Some("base_button"));
+    let base_ui = runtime.targets()[0].ui_id;
+
+    runtime.rebuild("modal_demo", &modal_params).unwrap();
+    assert_eq!(runtime.active_layer(), "modal");
+    let modal_ui = runtime.targets()[0].ui_id;
+    assert_ne!(base_ui, modal_ui);
+
+    let confirm_during = runtime
+        .update(UiInput {
+            nav: UiNavInput {
+                confirm: true,
+                ..UiNavInput::default()
+            },
+            ..UiInput::default()
+        })
+        .unwrap();
+    assert!(
+        confirm_during.activation.is_none(),
+        "confirm during layer transition must not activate"
+    );
+    assert_eq!(confirm_during.focused.as_deref(), Some("modal_button"));
+
+    runtime.update(UiInput::default()).unwrap();
+    let confirm_after = runtime
+        .update(UiInput {
+            nav: UiNavInput {
+                confirm: true,
+                ..UiNavInput::default()
+            },
+            ..UiInput::default()
+        })
+        .unwrap();
+    assert_eq!(
+        confirm_after.activation.unwrap().action,
+        "modal_click".to_string()
+    );
+
+    runtime.rebuild("modal_demo", &base_params).unwrap();
+    assert_eq!(runtime.active_layer(), "base");
+    let confirm_during_close = runtime
+        .update(UiInput {
+            nav: UiNavInput {
+                confirm: true,
+                ..UiNavInput::default()
+            },
+            ..UiInput::default()
+        })
+        .unwrap();
+    assert!(confirm_during_close.activation.is_none());
+    runtime.update(UiInput::default()).unwrap();
+    let confirm_after_close = runtime
+        .update(UiInput {
+            nav: UiNavInput {
+                confirm: true,
+                ..UiNavInput::default()
+            },
+            ..UiInput::default()
+        })
+        .unwrap();
+    assert_eq!(
+        confirm_after_close.activation.unwrap().action,
+        "base_click".to_string()
+    );
+}
+
+#[test]
+fn failed_rebuild_and_resize_preserve_scene_and_interaction() {
+    let document = SceneDocument::from_json_str(&market_json()).unwrap();
+    let mut runtime = SceneRuntime::new(
+        document,
+        catalog(),
+        "main",
+        &scene_params(),
+        bounds(640, 360),
+    )
+    .unwrap();
+    let layout_before = runtime.layout().clone();
+    let resolutions_before = runtime.metrics().resolutions;
+
+    let error = runtime.rebuild("missing", &scene_params()).unwrap_err();
+    assert_eq!(
+        error,
+        SceneError::UnknownScene {
+            scene: "missing".to_string()
+        }
+    );
+    assert_eq!(runtime.scene_name(), "main");
+    assert_eq!(runtime.layout(), &layout_before);
+    assert_eq!(runtime.metrics().resolutions, resolutions_before);
+
+    let pos_a = center(runtime.targets()[0].rect);
+    assert_eq!(click(&mut runtime, pos_a).as_deref(), Some("a"));
+
+    let error = runtime
+        .resize(Size {
+            width: 0,
+            height: 0,
+        })
+        .unwrap_err();
+    assert!(matches!(error, SceneError::InvalidSize { .. }));
+    assert_eq!(runtime.layout(), &layout_before);
+    assert_eq!(runtime.metrics().resolutions, resolutions_before);
+
+    let pos_b = center(runtime.targets()[1].rect);
+    assert_eq!(click(&mut runtime, pos_b).as_deref(), Some("b"));
+}
+
+#[test]
+fn resize_and_visible_instance_update_preserve_local_interaction() {
+    let document = SceneDocument::from_json_str(&market_json()).unwrap();
+    let mut runtime = SceneRuntime::new(
+        document,
+        catalog(),
+        "main",
+        &scene_params(),
+        bounds(640, 360),
+    )
+    .unwrap();
+    let old_c = center(runtime.targets()[2].rect);
+    runtime.update(pointer_input(old_c, true, false)).unwrap();
+    runtime.resize(bounds(1280, 720)).unwrap();
+    let new_c = center(runtime.targets()[2].rect);
+    let release = runtime.update(pointer_input(new_c, false, true)).unwrap();
+    assert_eq!(release.activation.unwrap().action, "pick_c");
+
+    let pos_a = center(runtime.targets()[0].rect);
+    runtime.update(pointer_input(pos_a, true, false)).unwrap();
+    runtime
+        .set_instance_param("a", "selected", ParamValue::Bool(true))
+        .unwrap();
+    let release_a = runtime.update(pointer_input(pos_a, false, true)).unwrap();
+    assert_eq!(release_a.activation.unwrap().action, "pick_a");
+}
+
+#[test]
+fn hidden_instance_parameter_updates_are_refused_atomically() {
+    let document = SceneDocument::from_json_str(&hidden_and_visible_instance_json()).unwrap();
+    let params = BTreeMap::from([("show_hidden".to_string(), ParamValue::Bool(false))]);
+    let mut runtime =
+        SceneRuntime::new(document, catalog(), "s", &params, bounds(320, 200)).unwrap();
+    let document_before = runtime.document().clone();
+    let layout_before = runtime.layout().clone();
+    let metrics_before = runtime.metrics();
+
+    assert_eq!(
+        runtime
+            .set_instance_param("hidden_card", "collect", ParamValue::Bool(true))
+            .unwrap_err(),
+        SceneError::UnknownInstance {
+            instance: "hidden_card".to_string()
+        }
+    );
+    assert!(
+        runtime
+            .set_instance_param("hidden_card", "label", ParamValue::Number(3.0))
+            .is_err()
+    );
+    assert_eq!(runtime.document(), &document_before);
+    assert_eq!(runtime.layout(), &layout_before);
+    assert_eq!(runtime.metrics(), metrics_before);
+
+    let show_hidden = BTreeMap::from([("show_hidden".to_string(), ParamValue::Bool(true))]);
+    runtime.rebuild("s", &show_hidden).unwrap();
+    assert_eq!(runtime.active_layer(), "hidden");
+    assert_eq!(
+        instance_label(&runtime, "s", "hidden", "hidden_card"),
+        "Hidden"
+    );
+    runtime
+        .set_instance_param(
+            "hidden_card",
+            "label",
+            ParamValue::Text("Shown".to_string()),
+        )
+        .unwrap();
+    assert_eq!(
+        instance_label(&runtime, "s", "hidden", "hidden_card"),
+        "Shown"
+    );
+}
+
+#[test]
+fn visible_instance_update_does_not_mutate_hidden_homonym() {
+    let document = SceneDocument::from_json_str(&hidden_and_visible_instance_json()).unwrap();
+    let params = BTreeMap::from([("show_hidden".to_string(), ParamValue::Bool(false))]);
+    let mut runtime =
+        SceneRuntime::new(document, catalog(), "homonyms", &params, bounds(320, 200)).unwrap();
+    runtime
+        .set_instance_param("card", "label", ParamValue::Text("Changed".to_string()))
+        .unwrap();
+    assert_eq!(
+        instance_label(&runtime, "homonyms", "hidden", "card"),
+        "Hidden"
+    );
+    assert_eq!(
+        instance_label(&runtime, "homonyms", "base", "card"),
+        "Changed"
+    );
+}
+
+#[test]
+fn visible_instance_invalid_parameter_updates_rollback_exactly() {
+    let document = SceneDocument::from_json_str(&market_json()).unwrap();
+    let mut runtime = SceneRuntime::new(
+        document,
+        catalog(),
+        "main",
+        &scene_params(),
+        bounds(640, 360),
+    )
+    .unwrap();
+    let document_before = runtime.document().clone();
+    let layout_before = runtime.layout().clone();
+    let metrics_before = runtime.metrics();
+
+    let error = runtime
+        .set_instance_param("a", "label", ParamValue::Number(3.0))
+        .unwrap_err();
+    assert!(matches!(error, SceneError::ParamTypeMismatch { .. }));
+    let error = runtime
+        .set_instance_param("a", "unknown", ParamValue::Bool(true))
+        .unwrap_err();
+    assert!(matches!(error, SceneError::UnknownParam { .. }));
+    assert_eq!(runtime.document(), &document_before);
+    assert_eq!(runtime.layout(), &layout_before);
+    assert_eq!(runtime.metrics(), metrics_before);
+
+    let pos_a = center(runtime.targets()[0].rect);
+    assert_eq!(click(&mut runtime, pos_a).as_deref(), Some("a"));
+
+    runtime
+        .set_instance_param("a", "selected", ParamValue::Bool(true))
+        .unwrap();
+    assert_eq!(
+        runtime.metrics().resolutions,
+        metrics_before.resolutions + 1
+    );
+    assert!(runtime.targets()[0].selected);
+    assert_eq!(click(&mut runtime, pos_a).as_deref(), Some("a"));
+}
+
+#[test]
+fn duplicate_layer_ids_are_rejected_including_invisible_layers() {
+    let json = r##"{
+        "version": 0,
+        "components": {},
+        "scenes": {"s": {"layers": [
+            {"id": "base", "root": {"kind": "group", "id": "r2", "children": []}},
+            {"id": "base", "visible": false, "root": {"kind": "group", "id": "r1", "children": []}}
+        ]}}
+    }"##;
+    let error = SceneDocument::from_json_str(json).unwrap_err();
+    assert_eq!(
+        error,
+        SceneError::DuplicateId {
+            id: "base".to_string()
+        }
+    );
+
+    // Deserialization bypasses SceneDocument::validate; resolution must still reject.
+    let document: SceneDocument = serde_json::from_str(json).unwrap();
+    let error = SceneRuntime::new(document, catalog(), "s", &BTreeMap::new(), bounds(100, 100))
+        .unwrap_err();
+    assert_eq!(
+        error,
+        SceneError::DuplicateId {
+            id: "base".to_string()
+        }
+    );
+}
+
+#[test]
+fn component_with_nested_instance_reuse_reports_duplicate_id() {
+    let json = r##"{
+        "version": 0,
+        "components": {
+            "leaf": {"root": {"kind": "group", "id": "lr", "children": [
+                {"kind": "rect", "id": "bg", "size": {"width": {"percent": 100}, "height": {"percent": 100}}, "fill": "#223344"}
+            ]}},
+            "card": {"root": {"kind": "group", "id": "cr", "children": [
+                {"kind": "instance", "id": "inner", "component": "leaf", "size": {"width": {"px": 20}, "height": {"px": 20}}}
+            ]}}
+        },
+        "scenes": {"s": {"layers": [{"id": "base", "root": {"kind": "group", "id": "br", "children": [
+            {"kind": "instance", "id": "one", "component": "card", "size": {"width": {"px": 50}, "height": {"px": 50}}},
+            {"kind": "instance", "id": "two", "component": "card", "placement": {"x": 60}, "size": {"width": {"px": 50}, "height": {"px": 50}}}
+        ]}}]}}
+    }"##;
+    let document = SceneDocument::from_json_str(json).unwrap();
+    let error = SceneRuntime::new(document, catalog(), "s", &BTreeMap::new(), bounds(200, 200))
+        .unwrap_err();
+    assert_eq!(
+        error,
+        SceneError::DuplicateId {
+            id: "inner".to_string()
+        }
+    );
 }

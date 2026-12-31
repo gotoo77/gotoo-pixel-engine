@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -81,10 +81,16 @@ impl SceneDocument {
                     message: format!("scene '{name}' defines no layers"),
                 });
             }
+            let mut layer_ids = BTreeSet::new();
             for layer in &scene.layers {
                 if layer.id.is_empty() {
                     return Err(SceneError::MissingId {
                         context: format!("layer of scene '{name}'"),
+                    });
+                }
+                if !layer_ids.insert(layer.id.as_str()) {
+                    return Err(SceneError::DuplicateId {
+                        id: layer.id.clone(),
                     });
                 }
             }
