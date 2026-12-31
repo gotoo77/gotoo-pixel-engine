@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <link rel="icon" href="data:,">
+    <title>{{game_name}}</title>
+    <style>
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        background: #070b12;
+        overflow: hidden;
+      }
+
+      body {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      canvas {
+        display: block;
+        width: auto;
+        height: auto;
+        max-width: 100vw;
+        max-height: 100vh;
+        touch-action: none;
+        image-rendering: pixelated;
+        outline: none;
+      }
+
+      #status {
+        position: fixed;
+        left: 8px;
+        bottom: 8px;
+        z-index: 10;
+        max-width: calc(100vw - 16px);
+        padding: 6px 9px;
+        border: 1px solid #5cdcbe;
+        background: #0b111de6;
+        color: #e4ecf6;
+        font: 12px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace;
+        pointer-events: none;
+      }
+
+      #fullscreen {
+        position: fixed;
+        left: 50%;
+        bottom: 8px;
+        transform: translateX(-50%);
+        z-index: 10;
+        padding: 6px 9px;
+        border: 1px solid #5cdcbe;
+        background: #0b111de6;
+        color: #5cdcbe;
+        font: 12px ui-monospace, SFMono-Regular, Consolas, monospace;
+        touch-action: manipulation;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="status" role="status">STARTING</div>
+    <button id="fullscreen" type="button" aria-label="Toggle browser fullscreen">FULLSCREEN</button>
+    <script type="module">
+      const status = document.querySelector("#status");
+      const fullscreenButton = document.querySelector("#fullscreen");
+      const WINIT_CONTROL_FLOW_MARKER = "Using exceptions for control flow";
+      const WINIT_NOT_ERROR_MARKER = "This isn't actually an error";
+      const errorMessage = (error) =>
+        typeof error?.message === "string" ? error.message : String(error);
+      const isWinitControlFlowHandoff = (error) => {
+        const message = errorMessage(error);
+        return (
+          message.includes(WINIT_CONTROL_FLOW_MARKER) &&
+          message.includes(WINIT_NOT_ERROR_MARKER)
+        );
+      };
+      const setStatus = (text) => {
+        if (!text) {
+          status.hidden = true;
+          return;
+        }
+        status.hidden = false;
+        status.textContent = text;
+      };
+
+      fullscreenButton.addEventListener("click", async () => {
+        try {
+          if (document.fullscreenElement) {
+            await document.exitFullscreen();
+          } else {
+            const canvas = document.querySelector("canvas");
+            if (canvas) {
+              await canvas.requestFullscreen();
+            }
+          }
+        } catch (error) {
+          setStatus("FULLSCREEN: " + errorMessage(error));
+        }
+      });
+      document.addEventListener("fullscreenchange", () => {
+        fullscreenButton.textContent = document.fullscreenElement
+          ? "EXIT FULLSCREEN"
+          : "FULLSCREEN";
+      });
+
+      if (!navigator.gpu || typeof navigator.gpu.requestAdapter !== "function") {
+        setStatus("WEBGPU UNAVAILABLE - THIS GAME REQUIRES A WEBGPU BROWSER");
+      } else {
+        try {
+          const module = await import("./pkg/{{crate_name}}_web.js");
+          await module.default();
+          setStatus("");
+        } catch (error) {
+          if (isWinitControlFlowHandoff(error)) {
+            setStatus("");
+          } else {
+            console.error(error);
+            setStatus("STARTUP ERROR: " + errorMessage(error));
+          }
+        }
+      }
+    </script>
+  </body>
+</html>

@@ -1,3 +1,5 @@
+#[cfg(not(target_arch = "wasm32"))]
+use std::cell::Cell;
 use std::fmt;
 #[cfg(not(target_arch = "wasm32"))]
 use std::panic::AssertUnwindSafe;
@@ -445,6 +447,11 @@ impl<G: Game> PlatformApp<G> {
         let Some(viewport) = self.renderer.as_ref().map(Renderer::viewport) else {
             return;
         };
+
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(fullscreen) = take_fullscreen_request() {
+            set_fullscreen(&window, fullscreen);
+        }
 
         self.gamepads.poll(&mut self.input);
 
@@ -1171,14 +1178,50 @@ fn is_fullscreen_shortcut(key: PhysicalKey, modifiers: ModifiersState) -> bool {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn toggle_fullscreen(window: &Window) {
-    if window.fullscreen().is_some() {
-        window.set_fullscreen(None);
-        window.set_decorations(true);
-    } else {
+    set_fullscreen(window, window.fullscreen().is_none());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn set_fullscreen(window: &Window, fullscreen: bool) {
+    if fullscreen {
         window.set_decorations(false);
         window.set_fullscreen(Some(Fullscreen::Borderless(None)));
+    } else {
+        window.set_fullscreen(None);
+        window.set_decorations(true);
     }
     window.request_redraw();
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+thread_local! {
+    static PENDING_FULLSCREEN: Cell<Option<bool>> = const { Cell::new(None) };
+}
+
+/// Requests a native windowed/fullscreen transition at the next rendered frame.
+///
+/// Returns `false` when the current platform has no runtime fullscreen control
+/// (Web browsers own fullscreen through their own DOM API).
+pub fn request_fullscreen(fullscreen: bool) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        PENDING_FULLSCREEN.with(|cell| cell.set(Some(fullscreen)));
+        true
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = fullscreen;
+        false
+    }
+}
+
+pub const fn fullscreen_control_supported() -> bool {
+    cfg!(not(target_arch = "wasm32"))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn take_fullscreen_request() -> Option<bool> {
+    PENDING_FULLSCREEN.with(|cell| cell.take())
 }
 
 fn forward_text_event(input: &mut Input, event: &winit::event::KeyEvent) {

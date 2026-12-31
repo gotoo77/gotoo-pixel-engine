@@ -1,0 +1,126 @@
+# {{game_name}}
+
+Jeu GPE généré par le générateur `new-game` de `gotoo-pixel-engine`, avec le socle
+commun **GPE Game Shell** (contrat v0, profil `standard`). Le shell fournit le menu
+principal, la pause, les options audio/affichage/commandes, le mapping réassignable,
+les contrôles tactiles communs et la persistance des préférences. Le projet ne
+contient aucun code de menu.
+
+- Identifiant de jeu stable : `{{game_id}}`
+- Starter de gameplay : `{{starter}}`
+- Dépendance moteur : {{engine_source_note}}
+- Manifeste de conformité : `gpe-game.json`
+
+## Commandes exactes
+
+Lancer en natif :
+
+```bash
+cargo run
+```
+
+Lancer les tests Rust :
+
+```bash
+cargo test
+```
+
+Gate de conformité canonique (tests comportementaux du contrat + suite Cargo) :
+
+```bash
+python3 scripts/gate.py
+```
+
+Gate complet avec compilation Web/WASM réelle :
+
+```bash
+python3 scripts/gate.py --web
+```
+
+Construire le paquet Web (wasm-bindgen vers `web/pkg`) :
+
+```bash
+python3 scripts/build_web.py
+```
+
+Servir le jeu Web localement :
+
+```bash
+python3 scripts/serve_web.py
+```
+
+Puis ouvrir <http://127.0.0.1:8000/> dans un navigateur compatible WebGPU. Sur mobile,
+l'affichage s'adapte au viewport (`max-width: 100vw`, `max-height: 100vh`, ratio conservé).
+
+## Où ajouter le gameplay
+
+Le code du jeu vit dans `src/game.rs`. Le shell s'utilise dans `src/main.rs` et
+`examples/web.rs` :
+
+```rust
+gotoo_pixel_engine::shell::launch(shell_config(), StarterGame::new())
+```
+
+- `shell_config()` déclare l'identité stable, la taille logique de simulation
+  (`{{game_id}}` : voir `LOGICAL_WIDTH`/`LOGICAL_HEIGHT`), les actions sémantiques et
+  leurs bindings par défaut clavier/manette, les bindings tactiles et le thème.
+- `StarterGame` implémente `ShellGame::update(&mut self, context)` et reçoit
+  `context.action(MON_ACTION)` (`pressed()`, `held()`, `released()`), plus
+  `context.frame` pour `input` (axes analogiques, périphériques) et les hooks de cycle
+  de vie (`on_new_session`, `on_pause`, `on_resume`, `on_main_menu`,
+  `on_shell_entry`, `draw_backdrop`).
+- Pour ajouter une action : déclarer une constante `ActionId` et une entrée
+  `ActionSpec::new(id, "LABEL", clavier, bouton_manette)` dans `ACTIONS`, puis
+  l'utiliser dans `StarterGame::update`. Le menu Commandes, la détection de conflits,
+  la restauration des défauts et la persistance sont automatiques.
+- Les axes analogiques restent lus directement depuis `context.frame.input`
+  (`gamepad_axis`, `gamepad_ids`, `gamepad_info`) : le shell ne les dénature pas.
+
+Aucune logique de menu ne doit être ajoutée au projet : personnaliser `ShellTheme`,
+les labels des `ActionSpec`, les hooks et le rendu du gameplay.
+
+## Préférences et isolation
+
+Les préférences (audio, affichage, bindings) sont stockées sous la clé :
+
+```text
+gpe.game.{{game_id}}.preferences.v1
+```
+
+Le codec JSON versionné est fourni par GPE. Les valeurs invalides retombent sur les
+défauts avec un message explicite, sans crash. Deux jeux différents utilisent deux
+clés distinctes et ne partagent jamais leurs réglages.
+
+Affichage :
+
+- profils `720p` (1280x720), `1080p` (1920x1080), `1440p` (2560x1440) ;
+- défaut desktop `1080p`, défaut Web `720p` ;
+- changer le profil est enregistré et appliqué au prochain démarrage (redémarrage
+  requis, indiqué dans le menu) ; la résolution de rendu du gameplay (`1x`, `2x`,
+  `4x`) s'applique immédiatement sans modifier la géométrie logique ;
+- fenêtré/plein écran natif appliqué immédiatement ; en Web le viewport et le bouton
+  FULLSCREEN du navigateur restent la source de vérité.
+
+Commandes :
+
+- `Esc`/`Start` met en pause ; `Entrée`/`Espace`/`A` valide ; `Échap`/`B` revient ;
+  flèches/`WASD`/D-pad naviguent ; la souris et le tactile activent les boutons.
+- Réassignation clavier/manette, rejet des conflits, capture annulable et
+  `RESET DEFAULTS` sont fournis par le shell.
+
+## Sélectionner une révision du moteur
+
+La dépendance GPE est déclarée dans `Cargo.toml` :
+
+{{engine_selection_help}}
+
+## Conformité
+
+`gpe-game.json` déclare le contrat `gpe-game-shell` v0 et le profil `standard`.
+`python3 scripts/gate.py` exécute les tests comportementaux réels (`tests/contract.rs`)
+via le code partagé du moteur et vérifie que chaque test déclaré a bien tourné et
+réussi, puis exécute toute la suite Cargo. Un simple manifeste ne suffit pas : si une
+fonctionnalité obligatoire est neutralisée ou si un test déclaré disparaît, le gate
+échoue avec un motif explicite.
+
+Le workflow `.github/workflows/gpe-compliance.yml` rend ce gate obligatoire en CI.

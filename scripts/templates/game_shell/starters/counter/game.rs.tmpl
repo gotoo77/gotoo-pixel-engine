@@ -1,0 +1,145 @@
+use gotoo_pixel_engine::{
+    ActionId, Framebuffer, GamepadButton, GameResult, Key, Pixel, Size,
+    shell::{
+        ActionSpec, GameIdentity, ShellConfig, ShellGame, ShellGameContext, ShellTheme,
+        ShellTouchBindings,
+    },
+};
+
+pub const GAME_ID: &str = "{{game_id}}";
+pub const GAME_TITLE: &str = "{{game_name}}";
+pub const LOGICAL_WIDTH: u32 = 320;
+pub const LOGICAL_HEIGHT: u32 = 180;
+
+pub const INCREASE: ActionId = ActionId::new("increase");
+pub const DECREASE: ActionId = ActionId::new("decrease");
+pub const RESET: ActionId = ActionId::new("reset");
+
+pub const ACTIONS: [ActionSpec; 3] = [
+    ActionSpec::new(INCREASE, "ADD", Key::E, GamepadButton::South),
+    ActionSpec::new(DECREASE, "SUB", Key::F, GamepadButton::East),
+    ActionSpec::new(RESET, "RESET", Key::R, GamepadButton::West),
+];
+
+pub fn shell_config() -> ShellConfig {
+    ShellConfig::new(
+        GameIdentity::new(GAME_ID),
+        GAME_TITLE,
+        Size {
+            width: LOGICAL_WIDTH,
+            height: LOGICAL_HEIGHT,
+        },
+    )
+    .with_subtitle(GAME_TITLE)
+    .with_actions(ACTIONS.to_vec())
+    .with_touch(ShellTouchBindings {
+        primary: Some(INCREASE),
+        secondary: Some(DECREASE),
+        tertiary: Some(RESET),
+        ..ShellTouchBindings::default()
+    })
+    .with_theme(ShellTheme::default())
+}
+
+/// Minimal playable gameplay module: a bounded counter with increase,
+/// decrease and reset semantic actions. All shell behavior comes from GPE.
+#[derive(Debug)]
+pub struct StarterGame {
+    count: i32,
+    resets: u32,
+    activity: u32,
+    ticks: u32,
+}
+
+impl Default for StarterGame {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl StarterGame {
+    pub fn new() -> Self {
+        Self {
+            count: 0,
+            resets: 0,
+            activity: 0,
+            ticks: 0,
+        }
+    }
+
+    pub fn count(&self) -> i32 {
+        self.count
+    }
+
+    pub fn resets(&self) -> u32 {
+        self.resets
+    }
+
+    pub fn ticks(&self) -> u32 {
+        self.ticks
+    }
+
+    /// Common activity counter used by generated contract tests.
+    pub fn activity_count(&self) -> u32 {
+        self.activity
+    }
+}
+
+impl ShellGame for StarterGame {
+    fn update(&mut self, context: &mut ShellGameContext<'_, '_>) -> GameResult {
+        self.ticks = self.ticks.saturating_add(1);
+        if context.action(INCREASE).pressed() {
+            self.count = (self.count + 1).min(99);
+            self.activity = self.activity.saturating_add(1);
+        }
+        if context.action(DECREASE).pressed() {
+            self.count = (self.count - 1).max(-99);
+            self.activity = self.activity.saturating_add(1);
+        }
+        if context.action(RESET).pressed() {
+            self.count = 0;
+            self.resets = self.resets.saturating_add(1);
+            self.activity = self.activity.saturating_add(1);
+        }
+
+        context.clear(Pixel::rgb(16, 10, 24));
+        context.outline_logical(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT, Pixel::rgb(112, 66, 128));
+        let center = LOGICAL_HEIGHT as i32 / 2;
+        context.fill_logical(16, center - 2, LOGICAL_WIDTH - 32, 4, Pixel::rgb(54, 34, 66));
+        if self.count >= 0 {
+            let width = ((self.count.clamp(0, 99) as u32) * (LOGICAL_WIDTH - 32)) / 99;
+            if width > 0 {
+                context.fill_logical(16, center - 12, width, 24, Pixel::rgb(92, 220, 190));
+            }
+        } else {
+            let width = (((-self.count).clamp(0, 99) as u32) * (LOGICAL_WIDTH - 32)) / 99;
+            if width > 0 {
+                context.fill_logical(16, center - 12, width, 24, Pixel::rgb(245, 110, 110));
+            }
+        }
+        for index in 0..(self.resets % 8) as i32 {
+            context.fill_logical(20 + index * 12, 24, 8, 8, Pixel::rgb(246, 200, 83));
+        }
+        GameResult::Continue
+    }
+
+    fn draw_backdrop(&mut self, framebuffer: &mut Framebuffer) {
+        let width = framebuffer.width();
+        let height = framebuffer.height();
+        framebuffer.fill_rect(0, 0, width, height, Pixel::rgb(12, 8, 20));
+        let band = (height / 10).max(1);
+        for index in 0..5 {
+            framebuffer.fill_rect(
+                (width / 8) as i32,
+                (index * band * 2) as i32,
+                width / 2,
+                1,
+                Pixel::rgb(46, 28, 62),
+            );
+        }
+    }
+
+    fn on_new_session(&mut self) {
+        *self = Self::new();
+    }
+}

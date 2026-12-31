@@ -1,0 +1,9 @@
+use gotoo_pixel_engine::shell::launch;
+use wasm_bindgen::prelude::*;
+use {{crate_name}}::{StarterGame, shell_config};
+
+#[wasm_bindgen(start)]
+pub fn start() -> Result<(), JsValue> {
+    launch(shell_config(), StarterGame::new())
+        .map_err(|error| JsValue::from_str(&error.to_string()))
+}

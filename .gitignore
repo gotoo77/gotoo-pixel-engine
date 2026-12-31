@@ -5,3 +5,6 @@
 /tests/browser/generated/
 /playwright-report/
 /test-results/
+
+__pycache__/
+*.pyc

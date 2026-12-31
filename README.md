@@ -129,6 +129,44 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+## GPE Game Shell et génération de projet
+
+Le socle commun des jeux GPE est fourni par `gotoo_pixel_engine::shell` :
+menu principal, pause, options affichage/audio/commandes, mapping sémantique
+réassignable avec détection de conflits, contrôles tactiles communs et
+préférences versionnées par identité de jeu. Le jeu fournit son identité, ses
+actions, ses bindings par défaut, son thème, ses hooks de cycle de vie et son
+gameplay.
+
+Créer un nouveau projet Cargo autonome (en dehors de tout dépôt Git, sans
+écrasement) :
+
+```bash
+python3 scripts/dev.py new-game /tmp/opencode/my-game --name "My Game" --id my-game --starter mover
+```
+
+Le projet généré démarre en natif et en Web/WASM, contient ses tests de
+contrat et son gate de conformité :
+
+```bash
+cd /tmp/opencode/my-game
+cargo run                         # natif
+python3 scripts/gate.py          # gate de conformité (contrat + tests Cargo)
+python3 scripts/gate.py --web    # gate complet avec build Web/WASM
+```
+
+Pour épingler une révision Git du moteur au lieu du chemin local de
+développement :
+
+```bash
+python3 scripts/dev.py new-game <dossier> --name "My Game" --id my-game \
+  --engine-git https://github.com/gotoo77/gotoo-pixel-engine.git \
+  --engine-rev <sha-complet-40-caracteres>
+```
+
+Contrat v0, API consommateur et preuves : voir
+[`docs/GPE_GAME_SHELL_CONTRACT_v0.md`](docs/GPE_GAME_SHELL_CONTRACT_v0.md).
+
 ## Commandes utiles
 
 Les commandes de développement sont centralisées dans `scripts/dev.py`. Elles

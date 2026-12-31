@@ -105,6 +105,18 @@ Surface publique du crate. Elle réexporte notamment :
 - `Audio`, `SoundBank`, `SoundId`, `NoopAudio` ;
 - les primitives UI minimales via `ui`.
 
+### `shell/`
+
+Socle commun consommable des jeux GPE (contrat v0) : `GameShell`, `ShellGame`,
+`ShellConfig`, `ActionSpec`, `ShellTouchBindings`, `ShellTheme`, préférences
+versionnées (`gpe.game.<id>.preferences.v1`), gate de test `testkit::ShellHarness`.
+Le shell compose `MenuStack`, le noyau UI transactionnel, `ControlConfiguration`,
+`TouchControls`, `Audio` et `LocalStorage` sans réimplémenter ces noyaux. Il possède
+l'unique autorité modale : le gameplay n'est jamais appelé sous un menu ou pendant
+la frame de relâchement qui suit une reprise. Le générateur de projet est
+`python3 scripts/dev.py new-game`. Voir
+[`docs/GPE_GAME_SHELL_CONTRACT_v0.md`](docs/GPE_GAME_SHELL_CONTRACT_v0.md).
+
 ### `platform.rs`
 
 Frontière principale avec `winit`. Elle :

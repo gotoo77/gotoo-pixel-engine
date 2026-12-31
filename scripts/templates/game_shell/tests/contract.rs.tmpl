@@ -1,0 +1,499 @@
+//! Consumer-level GPE game-shell contract tests (contract v0, standard profile).
+//!
+//! This file only drives the generated game through GPE's public shell API and
+//! testkit. It contains no menu implementation.
+
+use gotoo_pixel_engine::ui::TouchControlId;
+use gotoo_pixel_engine::{
+    Audio, AudioBus, GamepadButton, GameResult, Key,
+    shell::{
+        DisplayProfile, GameIdentity, KeyCodec, RenderScale, ShellPlatform, ShellScreen,
+        ShellGame, gamepad_button_label, key_label, testkit::{MemoryStorage, ShellHarness, rect_center},
+    },
+};
+use {{crate_name}}::game;
+use {{crate_name}}::{StarterGame, shell_config};
+
+fn start_playing<G: ShellGame>(harness: &mut ShellHarness<G>) {
+    harness.tick();
+    harness.tap_key(Key::Space);
+    assert_eq!(harness.shell.screen(), ShellScreen::Playing);
+    harness.tick();
+}
+
+fn open_options<G: ShellGame>(harness: &mut ShellHarness<G>) {
+    harness.tick();
+    harness.click_item("main.options");
+    harness.tick();
+    assert_eq!(harness.shell.screen(), ShellScreen::Options);
+}
+
+#[test]
+fn main_menu_contract_entries_and_play_transition() {
+    let config = shell_config();
+    let default_profile = config.default_profile;
+    let mut harness = ShellHarness::new(config, StarterGame::new());
+    assert_eq!(harness.shell.screen(), ShellScreen::MainMenu);
+    assert_eq!(harness.shell.active_profile(), default_profile);
+    assert_eq!(harness.shell.preferences().game_id, game::GAME_ID);
+
+    harness.tick();
+    assert!(harness.shell.item_rect("main.play").is_some());
+    assert!(harness.shell.item_rect("main.options").is_some());
+    assert!(harness.shell.item_rect("main.quit").is_some());
+
+    harness.tap_key(Key::Space);
+    assert_eq!(harness.shell.screen(), ShellScreen::Playing);
+    harness.tick();
+    assert!(harness.shell.game().ticks() >= 1);
+}
+
+#[test]
+fn pause_freezes_simulation_and_resume_gate_does_not_leak_input() {
+    let mut harness = ShellHarness::new(shell_config(), StarterGame::new());
+    start_playing(&mut harness);
+    harness.tick();
+    let frozen = harness.shell.game().ticks();
+
+    harness.tap_key(Key::Escape);
+    assert_eq!(harness.shell.screen(), ShellScreen::PauseMenu);
+    assert!(harness.shell.item_rect("pause.resume").is_some());
+    assert!(harness.shell.item_rect("pause.options").is_some());
+    assert!(harness.shell.item_rect("pause.main_menu").is_some());
+    assert!(harness.shell.item_rect("pause.quit").is_some());
+
+    harness.ticks(4);
+    assert_eq!(harness.shell.game().ticks(), frozen);
+
+    // Hold Space (a default gameplay key in both starters) while activating
+    // RESUME. Neither the press nor the release frame may reach the game.
+    harness.press_key(Key::Space);
+    harness.tick();
+    assert_eq!(harness.shell.screen(), ShellScreen::Playing);
+    harness.tick();
+    assert_eq!(harness.shell.game().ticks(), frozen);
+    harness.release_key(Key::Space);
+    harness.tick();
+    assert_eq!(harness.shell.game().ticks(), frozen);
+    harness.tick();
+    assert_eq!(harness.shell.game().ticks(), frozen + 1);
+}
+
+#[test]
+fn options_pages_are_reachable_by_pointer_without_keyboard() {
+    let mut harness = ShellHarness::new(shell_config(), StarterGame::new());
+    open_options(&mut harness);
+
+    harness.click_item("options.display");
+    harness.tick();
+    assert_eq!(harness.shell.screen(), ShellScreen::DisplayOptions);
+    harness.click_item("display.back");
+    harness.tick();
+    assert_eq!(harness.shell.screen(), ShellScreen::Options);
+
+    harness.click_item("options.audio");
+    harness.tick();
+    assert_eq!(harness.shell.screen(), ShellScreen::AudioOptions);
+    harness.click_item("audio.back");
+    harness.tick();
+    assert_eq!(harness.shell.screen(), ShellScreen::Options);
+
+    harness.click_item("options.controls");
+    harness.tick();
+    assert_eq!(harness.shell.screen(), ShellScreen::Controls);
+    harness.click_item("controls.back");
+    harness.tick();
+    assert_eq!(harness.shell.screen(), ShellScreen::Options);
+
+    harness.click_item("options.back");
+    harness.tick();
+    assert_eq!(harness.shell.screen(), ShellScreen::MainMenu);
+}
+
+#[test]
+fn touch_tap_and_gamepad_navigate_menus() {
+    let mut harness = ShellHarness::new(shell_config(), StarterGame::new());
+    harness.tick();
+    harness.touch_item("main.options");
+    harness.tick();
+    assert_eq!(harness.shell.screen(), ShellScreen::Options);
+    harness.touch_item("options.display");
+    harness.tick();
+    assert_eq!(harness.shell.screen(), ShellScreen::DisplayOptions);
+
+    let mut harness = ShellHarness::new(shell_config(), StarterGame::new());
+    harness.tick();
+    harness.tap_gamepad(GamepadButton::DPadDown);
+    harness.tap_gamepad(GamepadButton::South);
+    assert_eq!(harness.shell.screen(), ShellScreen::Options);
+    harness.tap_gamepad(GamepadButton::South);
+    assert_eq!(harness.shell.screen(), ShellScreen::DisplayOptions);
+}
+
+#[test]
+fn display_profiles_and_render_scale_preserve_logical_geometry() {
+    let config = shell_config();
+    let default_profile = config.default_profile;
+    let mut harness = ShellHarness::new(config, StarterGame::new());
+    open_options(&mut harness);
+    harness.click_item("options.display");
+    harness.tick();
+    assert_eq!(harness.shell.screen(), ShellScreen::DisplayOptions);
+    let logical = harness.shell.logical_size();
+    assert_eq!(logical.width * 9, logical.height * 16);
+
+    for expected in [
+        default_profile.next(),
+        default_profile.next().next(),
+        default_profile,
+    ] {
+        harness.click_item("display.profile");
+        harness.tick();
+        assert_eq!(harness.shell.preferences().display.profile, expected);
+        assert_eq!(harness.shell.active_profile(), default_profile);
+        assert_eq!(harness.shell.restart_required(), expected != default_profile);
+        assert_eq!(harness.shell.logical_size(), logical);
+        if expected != default_profile {
+            assert!(harness.shell.item_rect("display.profile").is_some());
+        }
+    }
+
+    for profile in DisplayProfile::ALL {
+        let size = profile.size();
+        assert_eq!(size.width * 9, size.height * 16);
+        assert!(matches!(
+            (profile, size.width, size.height),
+            (DisplayProfile::Hd720, 1280, 720)
+                | (DisplayProfile::FullHd1080, 1920, 1080)
+                | (DisplayProfile::Qhd1440, 2560, 1440)
+        ));
+    }
+
+    harness.click_item("display.render");
+    harness.tick();
+    assert_eq!(
+        harness.shell.preferences().display.render_scale,
+        RenderScale::X2
+    );
+    assert_eq!(harness.shell.logical_size(), logical);
+    assert_eq!(harness.shell.render_scale(), 2);
+    assert_eq!(harness.shell.render_surface_size().width, logical.width * 2);
+    assert_eq!(harness.shell.render_surface_size().height, logical.height * 2);
+
+    harness.click_item("display.render");
+    harness.tick();
+    assert_eq!(
+        harness.shell.preferences().display.render_scale,
+        RenderScale::X4
+    );
+    harness.click_item("display.render");
+    harness.tick();
+    assert_eq!(
+        harness.shell.preferences().display.render_scale,
+        RenderScale::X1
+    );
+}
+
+#[test]
+fn web_profile_shows_honest_quit_and_720p_default() {
+    let config = shell_config()
+        .with_platform(ShellPlatform::Web)
+        .with_default_profile(DisplayProfile::Hd720);
+    let mut harness = ShellHarness::new(config, StarterGame::new());
+    assert_eq!(harness.shell.active_profile(), DisplayProfile::Hd720);
+    harness.tick();
+    let result = harness.click_item("main.quit");
+    assert_eq!(result, GameResult::Continue);
+    assert_eq!(harness.shell.screen(), ShellScreen::MainMenu);
+    assert!(
+        harness
+            .shell
+            .notice()
+            .expect("web quit notice")
+            .contains("CLOSE THIS BROWSER TAB")
+    );
+
+    harness.tick();
+    harness.click_item("main.options");
+    harness.tick();
+    harness.click_item("options.display");
+    harness.tick();
+    assert!(harness.shell.item_rect("display.window").is_none());
+    assert!(harness.shell.item_rect("display.profile").is_some());
+    harness.click_item("display.back");
+    harness.tick();
+    harness.click_item("options.back");
+    harness.tick();
+
+    harness.click_item("main.play");
+    harness.tick();
+    harness.tap_key(Key::Escape);
+    assert_eq!(harness.shell.screen(), ShellScreen::PauseMenu);
+    assert!(harness.shell.item_rect("pause.quit").is_none());
+}
+
+#[test]
+fn audio_changes_apply_immediately_and_persist_across_reload() {
+    let mut harness = ShellHarness::new(shell_config(), StarterGame::new());
+    open_options(&mut harness);
+    harness.click_item("options.audio");
+    harness.tick();
+    assert_eq!(harness.audio.master_volume(), 1.0);
+
+    harness.tap_key(Key::Left);
+    let master = harness.shell.preferences().audio.master;
+    assert!((master - 0.95).abs() < 1e-4, "master={master}");
+    assert!((harness.audio.master_volume() - master).abs() < 1e-4);
+
+    harness.tap_key(Key::Down);
+    harness.tap_key(Key::Left);
+    let music = harness.shell.preferences().audio.music;
+    assert!((music - 0.95).abs() < 1e-4, "music={music}");
+    assert!((harness.audio.bus_volume(AudioBus::Music) - music).abs() < 1e-4);
+
+    harness.click_item("audio.mute");
+    harness.tick();
+    assert!(harness.shell.preferences().audio_muted);
+    assert!(harness.audio.master_muted());
+
+    let storage = harness.storage.clone();
+    let mut reloaded = ShellHarness::load(shell_config(), StarterGame::new(), storage);
+    assert!((reloaded.shell.preferences().audio.master - master).abs() < 1e-4);
+    assert!((reloaded.shell.preferences().audio.music - music).abs() < 1e-4);
+    assert!(reloaded.shell.preferences().audio_muted);
+    reloaded.tick();
+    assert!((reloaded.audio.master_volume() - master).abs() < 1e-4);
+    assert!(reloaded.audio.master_muted());
+
+    open_options(&mut reloaded);
+    reloaded.click_item("options.audio");
+    reloaded.tick();
+    reloaded.click_item("audio.reset");
+    reloaded.tick();
+    assert_eq!(reloaded.shell.preferences().audio.master, 1.0);
+    assert_eq!(reloaded.shell.preferences().audio.music, 1.0);
+    assert!(!reloaded.shell.preferences().audio_muted);
+    assert_eq!(reloaded.audio.master_volume(), 1.0);
+    assert!(!reloaded.audio.master_muted());
+}
+
+#[test]
+fn controls_remap_conflict_cancel_and_reset_defaults() {
+    let config = shell_config();
+    let first = config.actions[0];
+    let second = config.actions[1];
+    let mut harness = ShellHarness::new(config, StarterGame::new());
+    open_options(&mut harness);
+    harness.click_item("options.controls");
+    harness.tick();
+    assert_eq!(harness.shell.screen(), ShellScreen::Controls);
+
+    let first_item = format!("controls.action.{}", first.id.as_str());
+    let second_item = format!("controls.action.{}", second.id.as_str());
+
+    harness.click_item(&first_item);
+    harness.tick();
+    assert_eq!(harness.shell.screen(), ShellScreen::BindingCapture);
+    harness.tap_key(Key::M);
+    assert_eq!(harness.shell.screen(), ShellScreen::Controls);
+    assert!(harness.shell.binding_label(first.id).contains("M"));
+
+    harness.click_item(&second_item);
+    harness.tick();
+    harness.tap_key(Key::M);
+    assert_eq!(harness.shell.screen(), ShellScreen::Controls);
+    assert!(
+        harness
+            .shell
+            .notice()
+            .expect("conflict notice")
+            .contains("CONFLICT")
+    );
+    assert!(
+        harness
+            .shell
+            .binding_label(second.id)
+            .contains(KeyCodec::key_label(second.key))
+    );
+
+    harness.click_item(&first_item);
+    harness.tick();
+    harness.tap_key(Key::Escape);
+    assert_eq!(harness.shell.screen(), ShellScreen::Controls);
+    assert!(
+        harness
+            .shell
+            .notice()
+            .expect("cancel notice")
+            .contains("CANCELLED")
+    );
+    assert!(harness.shell.binding_label(first.id).contains("M"));
+
+    harness.click_item(&first_item);
+    harness.tick();
+    harness.tap_gamepad(GamepadButton::North);
+    assert_eq!(harness.shell.screen(), ShellScreen::Controls);
+    assert!(harness.shell.binding_label(first.id).contains("PAD Y"));
+
+    harness.click_item("controls.reset");
+    harness.tick();
+    assert_eq!(
+        harness.shell.binding_label(first.id),
+        format!(
+            "{} / {}",
+            key_label(first.key),
+            gamepad_button_label(first.gamepad)
+        )
+    );
+    assert_eq!(
+        harness.shell.binding_label(second.id),
+        format!(
+            "{} / {}",
+            key_label(second.key),
+            gamepad_button_label(second.gamepad)
+        )
+    );
+}
+
+#[test]
+fn preferences_invalid_values_and_cross_game_isolation() {
+    let config = shell_config();
+    let key = config.identity.preferences_key();
+    let mut storage = MemoryStorage::new();
+    storage.insert(&key, "{ broken json");
+    let harness = ShellHarness::load(config.clone(), StarterGame::new(), storage.clone());
+    assert_eq!(harness.shell.screen(), ShellScreen::MainMenu);
+    assert!(
+        harness
+            .shell
+            .startup_notices()
+            .iter()
+            .any(|notice| notice.contains("INVALID PREFERENCES JSON"))
+    );
+    assert_eq!(harness.shell.preferences().audio.master, 1.0);
+    assert_eq!(harness.shell.preferences().display.render_scale, RenderScale::X1);
+
+    let mut storage = MemoryStorage::new();
+    storage.insert(
+        &key,
+        r#"{"schema":1,"game":"{{game_id}}","audio":{"master":-2.0,"music":"loud","sfx":0.5,"ui":0.25,"muted":"yes"},"display":{"profile":"999p","render_scale":"3x","window_mode":"weird"}}"#,
+    );
+    let harness = ShellHarness::load(config.clone(), StarterGame::new(), storage.clone());
+    assert_eq!(harness.shell.preferences().audio.master, 1.0);
+    assert_eq!(harness.shell.preferences().audio.music, 1.0);
+    assert_eq!(harness.shell.preferences().audio.sfx, 0.5);
+    assert_eq!(harness.shell.preferences().audio.ui, 0.25);
+    assert!(!harness.shell.preferences().audio_muted);
+    assert_eq!(harness.shell.preferences().display.render_scale, RenderScale::X1);
+    assert!(!harness.shell.startup_notices().is_empty());
+
+    let mut other_config = config.clone();
+    other_config.identity = GameIdentity::new("com.gotoo.generated-other");
+    let other = ShellHarness::load(other_config, StarterGame::new(), storage);
+    assert_eq!(other.shell.preferences().game_id, "com.gotoo.generated-other");
+    assert_eq!(other.shell.preferences().audio.master, 1.0);
+    assert_ne!(other.shell.storage_key(), key);
+}
+
+#[test]
+fn touch_controls_drive_gameplay_and_hud_pause() {
+    let mut harness = ShellHarness::new(shell_config(), StarterGame::new());
+    start_playing(&mut harness);
+
+    let face_a = harness
+        .shell
+        .touch_controls()
+        .expect("touch controls configured")
+        .resolved()
+        .button(TouchControlId::FaceA)
+        .expect("face A button");
+    let (x, y) = rect_center(face_a.visual_rect);
+    let before = harness.shell.game().activity_count();
+    harness.touch_start(1, x, y);
+    harness.tick();
+    assert_eq!(harness.shell.game().activity_count(), before + 1);
+    harness.touch_end(1, x, y);
+    harness.tick();
+    assert!(harness.shell.touch_controls().expect("touch controls").is_visible());
+
+    let pause = harness.shell.hud_pause_rect().expect("hud pause button");
+    let (px, py) = rect_center(pause);
+    harness.tap_touch(px, py);
+    assert_eq!(harness.shell.screen(), ShellScreen::PauseMenu);
+}
+
+#[test]
+fn modal_pages_never_advance_the_game() {
+    let mut harness = ShellHarness::new(shell_config(), StarterGame::new());
+    start_playing(&mut harness);
+    let frozen = harness.shell.game().ticks();
+
+    harness.tap_key(Key::Escape);
+    assert_eq!(harness.shell.screen(), ShellScreen::PauseMenu);
+    harness.ticks(3);
+    assert_eq!(harness.shell.game().ticks(), frozen);
+
+    harness.click_item("pause.options");
+    harness.tick();
+    harness.click_item("options.display");
+    harness.tick();
+    harness.ticks(2);
+    assert_eq!(harness.shell.game().ticks(), frozen);
+    harness.click_item("display.back");
+    harness.tick();
+    harness.click_item("options.audio");
+    harness.tick();
+    harness.ticks(2);
+    assert_eq!(harness.shell.game().ticks(), frozen);
+    harness.click_item("audio.back");
+    harness.tick();
+    harness.click_item("options.controls");
+    harness.tick();
+    harness.click_item("controls.back");
+    harness.tick();
+    harness.click_item("options.back");
+    harness.tick();
+    assert_eq!(harness.shell.screen(), ShellScreen::PauseMenu);
+    assert_eq!(harness.shell.game().ticks(), frozen);
+}
+
+#[test]
+fn mouse_click_touch_tap_and_pointer_capture_are_single_activation() {
+    let mut harness = ShellHarness::new(shell_config(), StarterGame::new());
+    harness.tick();
+    let (x, y) = harness.item_center("main.options").expect("options item");
+
+    harness.move_mouse(x, y);
+    harness.mouse_press();
+    harness.tick();
+    harness.move_mouse(1, 1);
+    harness.tick();
+    harness.mouse_release();
+    harness.tick();
+    assert_eq!(harness.shell.screen(), ShellScreen::MainMenu);
+
+    harness.touch_start(1, x, y);
+    harness.tick();
+    harness.touch_cancel(1);
+    harness.tick();
+    assert_eq!(harness.shell.screen(), ShellScreen::MainMenu);
+
+    harness.touch_start(2, x, y);
+    harness.mouse_press();
+    harness.tick();
+    harness.touch_end(2, x, y);
+    harness.mouse_release();
+    harness.tick();
+    assert_eq!(harness.shell.screen(), ShellScreen::Options);
+    assert_eq!(harness.shell.menu_depth(), 2);
+
+    harness.move_mouse(x, y);
+    harness.mouse_press();
+    harness.tick();
+    harness.mouse_release();
+    harness.tick();
+    assert_eq!(harness.shell.screen(), ShellScreen::Options);
+    assert_eq!(harness.shell.menu_depth(), 2);
+}
+
+{{starter_tests}}

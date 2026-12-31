@@ -24,6 +24,7 @@ mod platform;
 mod presentation;
 mod renderer;
 mod sfx_manifest;
+pub mod shell;
 mod sprite;
 mod storage;
 mod text;
@@ -78,14 +79,14 @@ pub use pixel_game_host::PixelGameHost;
 pub use platform::run_with_diagnostics;
 pub use platform::{
     EngineConfig, EngineError, Frame, Game, GameResult, ToolFrame, ToolWindowConfig,
-    ToolWindowMode, run, tool_window_supported,
+    ToolWindowMode, fullscreen_control_supported, request_fullscreen, run, tool_window_supported,
 };
 pub use presentation::{
     PixelFitPresentation, PixelPresentation, present_pixel_surface, present_pixel_surface_fit,
 };
 pub use sfx_manifest::SfxManifest;
 pub use sprite::{Sprite, SpriteError};
-pub use storage::{LocalStorage, NoopStorage, StorageError};
+pub use storage::{LocalStorage, NoopStorage, StorageError, open_platform_storage};
 pub use text::TextRenderer;
 pub use viewport::{MAX_SPLIT_VIEWS, Rect, Size, Viewport, split_view_layout};
 pub use window_icon::{set_window_icon, set_window_icon_png};

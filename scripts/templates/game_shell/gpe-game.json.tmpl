@@ -1,0 +1,41 @@
+{
+  "contract": "gpe-game-shell",
+  "contract_version": 0,
+  "profile": "standard",
+  "game_id": "{{game_id}}",
+  "name": "{{game_name}}",
+  "starter": "{{starter}}",
+  "engine": {{engine_manifest_json}},
+  "platforms": {
+    "desktop": {
+      "display_profiles": ["720p", "1080p", "1440p"],
+      "default_profile": "1080p",
+      "fullscreen": true
+    },
+    "web": {
+      "display_profiles": ["720p", "1080p", "1440p"],
+      "default_profile": "720p",
+      "fullscreen": false,
+      "note": "The browser owns viewport sizing; the optional FULLSCREEN button requests browser fullscreen on the canvas."
+    }
+  },
+  "canonical_validation": "python3 scripts/gate.py",
+  "web_validation": "python3 scripts/gate.py --web",
+  "required_tests": [
+    "main_menu_contract_entries_and_play_transition",
+    "pause_freezes_simulation_and_resume_gate_does_not_leak_input",
+    "options_pages_are_reachable_by_pointer_without_keyboard",
+    "touch_tap_and_gamepad_navigate_menus",
+    "display_profiles_and_render_scale_preserve_logical_geometry",
+    "web_profile_shows_honest_quit_and_720p_default",
+    "audio_changes_apply_immediately_and_persist_across_reload",
+    "controls_remap_conflict_cancel_and_reset_defaults",
+    "preferences_invalid_values_and_cross_game_isolation",
+    "touch_controls_drive_gameplay_and_hud_pause",
+    "modal_pages_never_advance_the_game",
+    "mouse_click_touch_tap_and_pointer_capture_are_single_activation"
+  ],
+  "business_tests": [
+    "{{business_test_name}}"
+  ]
+}

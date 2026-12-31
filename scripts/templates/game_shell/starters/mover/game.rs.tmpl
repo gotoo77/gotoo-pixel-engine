@@ -1,0 +1,156 @@
+use gotoo_pixel_engine::{
+    ActionId, Framebuffer, GamepadButton, GameResult, Key, Pixel, Size,
+    shell::{
+        ActionSpec, GameIdentity, ShellConfig, ShellGame, ShellGameContext, ShellTheme,
+        ShellTouchBindings,
+    },
+};
+
+pub const GAME_ID: &str = "{{game_id}}";
+pub const GAME_TITLE: &str = "{{game_name}}";
+pub const LOGICAL_WIDTH: u32 = 320;
+pub const LOGICAL_HEIGHT: u32 = 180;
+
+pub const MOVE_LEFT: ActionId = ActionId::new("move_left");
+pub const MOVE_RIGHT: ActionId = ActionId::new("move_right");
+pub const MOVE_UP: ActionId = ActionId::new("move_up");
+pub const MOVE_DOWN: ActionId = ActionId::new("move_down");
+pub const STAMP: ActionId = ActionId::new("stamp");
+
+pub const ACTIONS: [ActionSpec; 5] = [
+    ActionSpec::new(MOVE_LEFT, "LEFT", Key::A, GamepadButton::DPadLeft),
+    ActionSpec::new(MOVE_RIGHT, "RIGHT", Key::D, GamepadButton::DPadRight),
+    ActionSpec::new(MOVE_UP, "UP", Key::W, GamepadButton::DPadUp),
+    ActionSpec::new(MOVE_DOWN, "DOWN", Key::S, GamepadButton::DPadDown),
+    ActionSpec::new(STAMP, "STAMP", Key::Space, GamepadButton::South),
+];
+
+pub fn shell_config() -> ShellConfig {
+    ShellConfig::new(
+        GameIdentity::new(GAME_ID),
+        GAME_TITLE,
+        Size {
+            width: LOGICAL_WIDTH,
+            height: LOGICAL_HEIGHT,
+        },
+    )
+    .with_subtitle(GAME_TITLE)
+    .with_actions(ACTIONS.to_vec())
+    .with_touch(ShellTouchBindings {
+        up: Some(MOVE_UP),
+        down: Some(MOVE_DOWN),
+        left: Some(MOVE_LEFT),
+        right: Some(MOVE_RIGHT),
+        primary: Some(STAMP),
+        ..ShellTouchBindings::default()
+    })
+    .with_theme(ShellTheme::default())
+}
+
+/// Minimal playable gameplay module: move a marker with four semantic actions
+/// and stamp a counter with the fifth. All shell behavior comes from GPE.
+#[derive(Debug)]
+pub struct StarterGame {
+    x: i32,
+    y: i32,
+    stamps: u32,
+    ticks: u32,
+}
+
+impl Default for StarterGame {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl StarterGame {
+    pub fn new() -> Self {
+        Self {
+            x: LOGICAL_WIDTH as i32 / 2,
+            y: LOGICAL_HEIGHT as i32 / 2,
+            stamps: 0,
+            ticks: 0,
+        }
+    }
+
+    pub fn position(&self) -> (i32, i32) {
+        (self.x, self.y)
+    }
+
+    pub fn stamps(&self) -> u32 {
+        self.stamps
+    }
+
+    pub fn ticks(&self) -> u32 {
+        self.ticks
+    }
+
+    /// Common activity counter used by generated contract tests.
+    pub fn activity_count(&self) -> u32 {
+        self.stamps
+    }
+}
+
+impl ShellGame for StarterGame {
+    fn update(&mut self, context: &mut ShellGameContext<'_, '_>) -> GameResult {
+        self.ticks = self.ticks.saturating_add(1);
+        let step = 4;
+        if context.action(MOVE_LEFT).held() {
+            self.x = (self.x - step).max(4);
+        }
+        if context.action(MOVE_RIGHT).held() {
+            self.x = (self.x + step).min(LOGICAL_WIDTH as i32 - 4);
+        }
+        if context.action(MOVE_UP).held() {
+            self.y = (self.y - step).max(4);
+        }
+        if context.action(MOVE_DOWN).held() {
+            self.y = (self.y + step).min(LOGICAL_HEIGHT as i32 - 4);
+        }
+        if context.action(STAMP).pressed() {
+            self.stamps = self.stamps.saturating_add(1);
+        }
+
+        context.clear(Pixel::rgb(9, 15, 24));
+        for x in (0..LOGICAL_WIDTH as i32).step_by(20) {
+            context.fill_logical(x, 0, 1, LOGICAL_HEIGHT, Pixel::rgb(18, 32, 45));
+        }
+        for y in (0..LOGICAL_HEIGHT as i32).step_by(20) {
+            context.fill_logical(0, y, LOGICAL_WIDTH, 1, Pixel::rgb(18, 32, 45));
+        }
+        context.outline_logical(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT, Pixel::rgb(42, 82, 98));
+        context.fill_logical(self.x - 3, self.y - 3, 6, 6, Pixel::rgb(246, 200, 83));
+        let segments = (self.stamps % 12) as i32;
+        for index in 0..segments {
+            context.fill_logical(14 + index * 12, 158, 8, 8, Pixel::rgb(92, 220, 190));
+        }
+        GameResult::Continue
+    }
+
+    fn draw_backdrop(&mut self, framebuffer: &mut Framebuffer) {
+        let width = framebuffer.width();
+        let height = framebuffer.height();
+        framebuffer.fill_rect(0, 0, width, height, Pixel::rgb(7, 11, 18));
+        let band = (height / 12).max(1);
+        for index in 0..6 {
+            framebuffer.fill_rect(
+                0,
+                (index * band) as i32,
+                width,
+                1,
+                Pixel::rgb(16, 30, 42),
+            );
+        }
+        framebuffer.fill_rect(
+            (width / 10) as i32,
+            (height / 8) as i32,
+            width / 5,
+            2,
+            Pixel::rgb(42, 82, 98),
+        );
+    }
+
+    fn on_new_session(&mut self) {
+        *self = Self::new();
+    }
+}

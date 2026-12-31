@@ -39,7 +39,7 @@ impl LocalStorage for NoopStorage {
     }
 }
 
-fn validate_storage_key(key: &str) -> Result<(), StorageError> {
+pub(crate) fn validate_storage_key(key: &str) -> Result<(), StorageError> {
     let portable = !key.is_empty()
         && key != "."
         && key != ".."
@@ -54,6 +54,15 @@ fn validate_storage_key(key: &str) -> Result<(), StorageError> {
             "local storage keys may contain only ASCII letters, digits, '.', '_' and '-'",
         ))
     }
+}
+
+/// Opens the platform-backed storage implementation used by `Frame::storage`.
+///
+/// Consumers that must read preferences before the first frame (for example
+/// to choose an initial display profile) can use this alongside the storage
+/// injected in `Frame`.
+pub fn open_platform_storage() -> Box<dyn LocalStorage> {
+    platform_storage()
 }
 
 pub(crate) fn platform_storage() -> Box<dyn LocalStorage> {

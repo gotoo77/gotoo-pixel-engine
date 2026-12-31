@@ -1,0 +1,18 @@
+#[test]
+fn starter_mover_responds_to_semantic_actions() {
+    let mut harness = ShellHarness::new(shell_config(), StarterGame::new());
+    start_playing(&mut harness);
+    let (x, y) = harness.shell.game().position();
+
+    harness.tap_key(Key::A);
+    assert_eq!(harness.shell.game().position().0, x - 4);
+    harness.tap_key(Key::D);
+    assert_eq!(harness.shell.game().position().0, x);
+    harness.tap_key(Key::W);
+    assert_eq!(harness.shell.game().position().1, y - 4);
+    harness.tap_key(Key::S);
+    assert_eq!(harness.shell.game().position().1, y);
+    harness.tap_key(Key::Space);
+    assert_eq!(harness.shell.game().stamps(), 1);
+    assert_eq!(harness.shell.game().activity_count(), 1);
+}

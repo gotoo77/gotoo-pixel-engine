@@ -1,0 +1,17 @@
+#[test]
+fn starter_counter_responds_to_semantic_actions() {
+    let mut harness = ShellHarness::new(shell_config(), StarterGame::new());
+    start_playing(&mut harness);
+    assert_eq!(harness.shell.game().count(), 0);
+
+    harness.tap_key(Key::E);
+    assert_eq!(harness.shell.game().count(), 1);
+    harness.tap_key(Key::F);
+    assert_eq!(harness.shell.game().count(), 0);
+    harness.tap_key(Key::E);
+    assert_eq!(harness.shell.game().count(), 1);
+    harness.tap_key(Key::R);
+    assert_eq!(harness.shell.game().count(), 0);
+    assert_eq!(harness.shell.game().resets(), 1);
+    assert_eq!(harness.shell.game().activity_count(), 4);
+}

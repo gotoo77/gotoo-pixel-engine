@@ -1,0 +1,7 @@
+use gotoo_pixel_engine::shell::launch;
+use {{crate_name}}::{StarterGame, shell_config};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    launch(shell_config(), StarterGame::new())?;
+    Ok(())
+}
