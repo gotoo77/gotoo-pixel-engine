@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="icon" href="./favicon.ico" sizes="any">
+    <title>GPE Scene Composer P00</title>
+    <style>
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        background: #080d13;
+      }
+
+      body {
+        display: grid;
+        place-items: center;
+        color: #e6edf5;
+        font-family: monospace;
+      }
+
+      canvas {
+        display: block;
+        width: 1280px;
+        height: 720px;
+        max-width: 100vw;
+        max-height: 100vh;
+        touch-action: none;
+        image-rendering: pixelated;
+      }
+    </style>
+  </head>
+  <body>
+    <script type="module">
+      const state = { phase: "starting" };
+      globalThis.__gscDemoState = state;
+      try {
+        const { default: init } = await import("./pkg/gpe_scene_composer.js");
+        await init();
+        state.phase = "initialized";
+      } catch (error) {
+        const message = String(error?.message ?? error);
+        const isWinitHandoff =
+          message.includes("Using exceptions for control flow") &&
+          message.includes("This isn't actually an error");
+        if (isWinitHandoff) {
+          state.phase = "winit-handoff";
+        } else {
+          state.phase = "failed";
+          state.message = String(error?.stack ?? error);
+          const pre = document.createElement("pre");
+          pre.textContent = state.message;
+          document.body.appendChild(pre);
+        }
+      }
+    </script>
+  </body>
+</html>

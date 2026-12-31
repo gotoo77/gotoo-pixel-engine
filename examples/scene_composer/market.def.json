@@ -1,0 +1,455 @@
+{
+  "version": 0,
+  "components": {
+    "goods_card": {
+      "root": {
+        "kind": "group",
+        "id": "card_root",
+        "children": [
+          {
+            "kind": "rect",
+            "id": "background",
+            "placement": { "anchor": "top_left" },
+            "size": {
+              "width": { "percent": 100 },
+              "height": { "percent": 100 }
+            },
+            "fill": { "param": "panel" },
+            "fill_states": {
+              "hovered": { "param": "panel_hover" },
+              "selected": { "param": "panel_selected" },
+              "focused": { "param": "panel_focused" },
+              "pressed": { "param": "panel_pressed" },
+              "disabled": { "param": "panel_disabled" }
+            },
+            "stroke": { "param": "border" },
+            "stroke_states": {
+              "hovered": { "param": "border_hover" },
+              "selected": { "param": "border_selected" },
+              "focused": { "param": "border_focused" },
+              "pressed": { "param": "border_pressed" },
+              "disabled": { "param": "border_disabled" }
+            },
+            "border_width": 2
+          },
+          {
+            "kind": "image",
+            "id": "icon",
+            "placement": { "anchor": "top_left", "x": 14, "y": 30 },
+            "size": {
+              "width": { "px": 48 },
+              "height": { "px": 48 }
+            },
+            "asset": "goods_icons",
+            "region": { "param": "icon" },
+            "fit": "contain",
+            "filter": "nearest"
+          },
+          {
+            "kind": "text",
+            "id": "name",
+            "placement": { "anchor": "top_left", "x": 74, "y": 16 },
+            "size": {
+              "width": { "px": 192 },
+              "height": { "px": 26 }
+            },
+            "text": { "param": "title" },
+            "font": "title",
+            "px": 19.0,
+            "color": { "param": "text" },
+            "color_states": {
+              "disabled": { "param": "muted" }
+            }
+          },
+          {
+            "kind": "text",
+            "id": "detail",
+            "placement": { "anchor": "top_left", "x": 74, "y": 47 },
+            "size": {
+              "width": { "px": 192 },
+              "height": { "px": 18 }
+            },
+            "text": { "param": "detail" },
+            "font": "ui",
+            "px": 14.0,
+            "color": { "param": "muted" }
+          },
+          {
+            "kind": "text",
+            "id": "price_label",
+            "placement": { "anchor": "top_left", "x": 74, "y": 76 },
+            "size": {
+              "width": { "px": 80 },
+              "height": { "px": 14 }
+            },
+            "text": "PRICE",
+            "font": "ui",
+            "px": 11.0,
+            "color": { "param": "muted" }
+          },
+          {
+            "kind": "text",
+            "id": "price",
+            "placement": { "anchor": "bottom_right", "x": -14, "y": -12 },
+            "size": {
+              "width": { "px": 110 },
+              "height": { "px": 26 }
+            },
+            "text": { "param": "price" },
+            "font": "title",
+            "px": 21.0,
+            "align": "right",
+            "color": { "param": "accent" },
+            "color_states": {
+              "disabled": { "param": "muted" }
+            }
+          },
+          {
+            "kind": "rect",
+            "id": "accent_rule",
+            "placement": { "anchor": "bottom_left", "x": 74, "y": -8 },
+            "size": {
+              "width": { "px": 192 },
+              "height": { "px": 2 }
+            },
+            "fill": { "param": "accent" },
+            "fill_states": {
+              "disabled": { "param": "border_disabled" }
+            }
+          }
+        ]
+      }
+    },
+    "dialog_button": {
+      "root": {
+        "kind": "group",
+        "id": "dialog_button_root",
+        "children": [
+          {
+            "kind": "rect",
+            "id": "button_background",
+            "placement": { "anchor": "top_left" },
+            "size": {
+              "width": { "percent": 100 },
+              "height": { "percent": 100 }
+            },
+            "fill": "#243b52",
+            "fill_states": {
+              "hovered": "#2d4a66",
+              "selected": "#2d4a66",
+              "focused": "#28445e",
+              "pressed": "#2c5d50",
+              "disabled": "#20252b"
+            },
+            "stroke": "#78ebff",
+            "stroke_states": {
+              "hovered": "#a9f3ff",
+              "selected": "#ffb44a",
+              "focused": "#78ebff",
+              "pressed": "#6ee0b0",
+              "disabled": "#2d333a"
+            },
+            "border_width": 2
+          },
+          {
+            "kind": "text",
+            "id": "button_label",
+            "placement": { "anchor": "top_center", "x": 0, "y": 11 },
+            "size": {
+              "width": { "percent": 100 },
+              "height": { "px": 24 }
+            },
+            "text": { "param": "label" },
+            "font": "ui",
+            "px": 18.0,
+            "align": "center",
+            "color": "#f0f4f8"
+          }
+        ]
+      }
+    }
+  },
+  "scenes": {
+    "market": {
+      "layers": [
+        {
+          "id": "cards",
+          "root": {
+            "kind": "group",
+            "id": "market_root",
+            "children": [
+              {
+                "kind": "rect",
+                "id": "scene_background",
+                "placement": { "anchor": "top_left" },
+                "size": {
+                  "width": { "percent": 100 },
+                  "height": { "percent": 100 }
+                },
+                "fill": "#0b1017"
+              },
+              {
+                "kind": "text",
+                "id": "heading",
+                "placement": { "anchor": "top_left", "x": 30, "y": 20 },
+                "size": {
+                  "width": { "px": 840 },
+                  "height": { "px": 40 }
+                },
+                "text": "GSC MARKET / COMPOSED GOODS",
+                "font": "title",
+                "px": 30.0,
+                "color": "#f0f4f8"
+              },
+              {
+                "kind": "text",
+                "id": "subheading",
+                "placement": { "anchor": "top_left", "x": 30, "y": 58 },
+                "size": {
+                  "width": { "px": 820 },
+                  "height": { "px": 20 }
+                },
+                "text": "TAB scene   ARROWS focus   ENTER activate   M modal   X disable",
+                "font": "ui",
+                "px": 16.0,
+                "color": "#9fb4c7"
+              },
+              {
+                "kind": "instance",
+                "id": "card_crate",
+                "component": "goods_card",
+                "action": "select_goods",
+                "placement": { "anchor": "top_left", "x": 30, "y": 110 },
+                "size": {
+                  "width": { "px": 280 },
+                  "height": { "px": 112 }
+                },
+                "params": {
+                  "title": { "kind": "text", "value": "Cargo Crate" },
+                  "detail": { "kind": "text", "value": "Stock 12  |  Lot A" },
+                  "price": { "kind": "text", "value": "48" },
+                  "icon": {
+                    "kind": "region",
+                    "value": { "x": 0, "y": 0, "width": 16, "height": 16 }
+                  },
+                  "panel": { "kind": "color", "value": "#17222e" },
+                  "panel_hover": { "kind": "color", "value": "#1f3143" },
+                  "panel_selected": { "kind": "color", "value": "#243b52" },
+                  "panel_focused": { "kind": "color", "value": "#1d3448" },
+                  "panel_pressed": { "kind": "color", "value": "#2c5d50" },
+                  "panel_disabled": { "kind": "color", "value": "#20252b" },
+                  "border": { "kind": "color", "value": "#3a4d60" },
+                  "border_hover": { "kind": "color", "value": "#55708a" },
+                  "border_selected": { "kind": "color", "value": "#ffb44a" },
+                  "border_focused": { "kind": "color", "value": "#78ebff" },
+                  "border_pressed": { "kind": "color", "value": "#6ee0b0" },
+                  "border_disabled": { "kind": "color", "value": "#2d333a" },
+                  "text": { "kind": "color", "value": "#f0f4f8" },
+                  "muted": { "kind": "color", "value": "#8393a3" },
+                  "accent": { "kind": "color", "value": "#ffb44a" },
+                  "selected": { "kind": "bool", "value": false },
+                  "disabled": { "kind": "bool", "value": false }
+                }
+              },
+              {
+                "kind": "instance",
+                "id": "card_lens",
+                "component": "goods_card",
+                "action": "select_goods",
+                "placement": { "anchor": "top_left", "x": 340, "y": 110 },
+                "size": {
+                  "width": { "px": 280 },
+                  "height": { "px": 112 }
+                },
+                "params": {
+                  "title": { "kind": "text", "value": "Glass Lens" },
+                  "detail": { "kind": "text", "value": "Stock 04  |  Lot B" },
+                  "price": { "kind": "text", "value": "120" },
+                  "icon": {
+                    "kind": "region",
+                    "value": { "x": 16, "y": 0, "width": 16, "height": 16 }
+                  },
+                  "panel": { "kind": "color", "value": "#17222e" },
+                  "panel_hover": { "kind": "color", "value": "#1f3143" },
+                  "panel_selected": { "kind": "color", "value": "#243b52" },
+                  "panel_focused": { "kind": "color", "value": "#1d3448" },
+                  "panel_pressed": { "kind": "color", "value": "#2c5d50" },
+                  "panel_disabled": { "kind": "color", "value": "#20252b" },
+                  "border": { "kind": "color", "value": "#3a4d60" },
+                  "border_hover": { "kind": "color", "value": "#55708a" },
+                  "border_selected": { "kind": "color", "value": "#ffb44a" },
+                  "border_focused": { "kind": "color", "value": "#78ebff" },
+                  "border_pressed": { "kind": "color", "value": "#6ee0b0" },
+                  "border_disabled": { "kind": "color", "value": "#2d333a" },
+                  "text": { "kind": "color", "value": "#f0f4f8" },
+                  "muted": { "kind": "color", "value": "#8393a3" },
+                  "accent": { "kind": "color", "value": "#ffb44a" },
+                  "selected": { "kind": "bool", "value": true },
+                  "disabled": { "kind": "bool", "value": false }
+                }
+              },
+              {
+                "kind": "instance",
+                "id": "card_coil",
+                "component": "goods_card",
+                "action": "select_goods",
+                "placement": { "anchor": "top_left", "x": 650, "y": 110 },
+                "size": {
+                  "width": { "px": 280 },
+                  "height": { "px": 112 }
+                },
+                "params": {
+                  "title": { "kind": "text", "value": "Copper Coil" },
+                  "detail": { "kind": "text", "value": "Stock 27  |  Lot C" },
+                  "price": { "kind": "text", "value": "65" },
+                  "icon": {
+                    "kind": "region",
+                    "value": { "x": 32, "y": 0, "width": 16, "height": 16 }
+                  },
+                  "panel": { "kind": "color", "value": "#2b1c2f" },
+                  "panel_hover": { "kind": "color", "value": "#3b2741" },
+                  "panel_selected": { "kind": "color", "value": "#4a2f4c" },
+                  "panel_focused": { "kind": "color", "value": "#3d2544" },
+                  "panel_pressed": { "kind": "color", "value": "#5a3a32" },
+                  "panel_disabled": { "kind": "color", "value": "#242024" },
+                  "border": { "kind": "color", "value": "#6a456f" },
+                  "border_hover": { "kind": "color", "value": "#8b5f91" },
+                  "border_selected": { "kind": "color", "value": "#ffd166" },
+                  "border_focused": { "kind": "color", "value": "#ff9ad5" },
+                  "border_pressed": { "kind": "color", "value": "#ffb86b" },
+                  "border_disabled": { "kind": "color", "value": "#332b35" },
+                  "text": { "kind": "color", "value": "#fff4e6" },
+                  "muted": { "kind": "color", "value": "#b09aa8" },
+                  "accent": { "kind": "color", "value": "#ffd166" },
+                  "selected": { "kind": "bool", "value": false },
+                  "disabled": { "kind": "bool", "value": false }
+                }
+              },
+              {
+                "kind": "rect",
+                "id": "info_panel",
+                "placement": { "anchor": "top_left", "x": 30, "y": 250 },
+                "size": {
+                  "width": { "percent": 100 },
+                  "height": { "px": 1 }
+                },
+                "fill": "#2a3a4a"
+              },
+              {
+                "kind": "text",
+                "id": "legend",
+                "placement": { "anchor": "top_left", "x": 30, "y": 268 },
+                "size": {
+                  "width": { "px": 900 },
+                  "height": { "px": 20 }
+                },
+                "text": "Same component, three instances: distinct data, palettes and identities.",
+                "font": "ui",
+                "px": 17.0,
+                "color": "#d7e2ec"
+              },
+              {
+                "kind": "text",
+                "id": "note",
+                "placement": { "anchor": "top_left", "x": 30, "y": 296 },
+                "size": {
+                  "width": { "px": 900 },
+                  "height": { "px": 20 }
+                },
+                "text": "Mouse click, touch tap, keyboard Enter and gamepad South share one semantic action.",
+                "font": "ui",
+                "px": 15.0,
+                "color": "#9fb4c7"
+              }
+            ]
+          }
+        },
+        {
+          "id": "modal",
+          "visible": { "param": "modal" },
+          "root": {
+            "kind": "group",
+            "id": "modal_root",
+            "children": [
+              {
+                "kind": "rect",
+                "id": "modal_dim",
+                "placement": { "anchor": "top_left" },
+                "size": {
+                  "width": { "percent": 100 },
+                  "height": { "percent": 100 }
+                },
+                "fill": "#090d12"
+              },
+              {
+                "kind": "group",
+                "id": "modal_panel_group",
+                "placement": { "anchor": "center" },
+                "size": {
+                  "width": { "px": 480 },
+                  "height": { "px": 220 }
+                },
+                "children": [
+                  {
+                    "kind": "rect",
+                    "id": "modal_panel",
+                    "placement": { "anchor": "top_left" },
+                    "size": {
+                      "width": { "percent": 100 },
+                      "height": { "percent": 100 }
+                    },
+                    "fill": "#172230",
+                    "stroke": "#78ebff",
+                    "border_width": 2
+                  },
+                  {
+                    "kind": "text",
+                    "id": "modal_title",
+                    "placement": { "anchor": "top_center", "x": 0, "y": 24 },
+                    "size": {
+                      "width": { "px": 420 },
+                      "height": { "px": 34 }
+                    },
+                    "text": "MODAL LAYER",
+                    "font": "title",
+                    "px": 26.0,
+                    "align": "center",
+                    "color": "#f0f4f8"
+                  },
+                  {
+                    "kind": "text",
+                    "id": "modal_body",
+                    "placement": { "anchor": "top_center", "x": 0, "y": 68 },
+                    "size": {
+                      "width": { "px": 420 },
+                      "height": { "px": 22 }
+                    },
+                    "text": "Only this layer receives interaction.",
+                    "font": "ui",
+                    "px": 16.0,
+                    "align": "center",
+                    "color": "#b8c4d0"
+                  },
+                  {
+                    "kind": "instance",
+                    "id": "modal_close",
+                    "component": "dialog_button",
+                    "action": "close_modal",
+                    "placement": { "anchor": "top_center", "x": 0, "y": 132 },
+                    "size": {
+                      "width": { "px": 220 },
+                      "height": { "px": 46 }
+                    },
+                    "params": {
+                      "label": { "kind": "text", "value": "CLOSE (ENTER)" }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

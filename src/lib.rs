@@ -23,6 +23,7 @@ mod pixel_game_host;
 mod platform;
 mod presentation;
 mod renderer;
+pub mod scene_composer;
 mod sfx_manifest;
 mod sprite;
 mod storage;
