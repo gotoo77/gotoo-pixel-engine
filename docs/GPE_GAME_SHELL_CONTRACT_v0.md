@@ -331,6 +331,7 @@ Logs : `/tmp/opencode/ggb-negative/mutant-pause-gate.log`,
 | --- | --- | --- |
 | A `demo-mover` (`mover`) | `cd /tmp/opencode/gpe-p00-final/game-a && python3 scripts/gate.py --web` | **EXIT=0**, `13 passed`, `WEB/WASM BUILD: ok`, `GPE GAME SHELL CONTRACT v0 (standard): PASS` — `/tmp/opencode/ggb-final-a.log` |
 | B `demo-counter` (`counter`) | `cd /tmp/opencode/gpe-p00-final/game-b && python3 scripts/gate.py --web` | **EXIT=0**, `13 passed`, `WEB/WASM BUILD: ok`, `GPE GAME SHELL CONTRACT v0 (standard): PASS` — `/tmp/opencode/ggb-final-b.log` |
+| Pin Git depuis la branche poussée | `python3 scripts/dev.py new-game /tmp/opencode/gpe-p00-final/game-git --name "Git Pin Demo" --id git-pin-demo --starter mover --engine-git https://github.com/gotoo77/gotoo-pixel-engine.git --engine-rev 1cfdd3e0b7b04dfde6c8ae82dbabaa7bf2439530` puis `cd /tmp/opencode/gpe-p00-final/game-git && python3 scripts/gate.py --web` | **EXIT=0** (génération et gate), `13 passed`, `WEB/WASM BUILD: ok`, `GPE GAME SHELL CONTRACT v0 (standard): PASS` — `/tmp/opencode/ggb-gitpin-gate.log` ; `cargo metadata --locked` donne `source = git+https://github.com/gotoo77/gotoo-pixel-engine.git?rev=1cfdd3e…#1cfdd3e…` (le dossier `target` a été réutilisé depuis `game-a` pour la vitesse ; GPE a bien été recompilé depuis le clone Git épinglé) |
 
 ### Playtest navigateur réellement chargé
 
